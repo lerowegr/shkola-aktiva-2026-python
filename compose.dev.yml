@@ -1,0 +1,24 @@
+# Локальная база для разработки и тестов. Боевые compose-файлы появятся в тикете 30.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sha
+      POSTGRES_PASSWORD: sha
+      POSTGRES_DB: sha_dev
+      # Русская сортировка через ICU: «Ёлкин» после «Елены». Читается только
+      # при создании тома, потом не меняется.
+      POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=ru-RU --encoding=UTF8 --locale=C.UTF-8"
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sha -d sha_dev"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:

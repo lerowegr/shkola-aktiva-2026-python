@@ -1,0 +1,83 @@
+"""Сборка FastAPI-приложения."""
+
+from __future__ import annotations
+
+import logging
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.api.actions import GENERIC_ACTION_ERROR
+from app.api.session import router as session_router
+from app.core.config import get_settings
+from app.core.errors import ActionValidationError, ForbiddenError
+from app.middleware.origin import origin_allowed
+
+logger = logging.getLogger("sha")
+
+
+def _h3_error(status: int, message: str) -> JSONResponse:
+    """Форма ошибки h3/Nuxt: {statusCode, statusMessage}."""
+    return JSONResponse({"statusCode": status, "statusMessage": message}, status_code=status)
+
+
+def _is_action(request: Request) -> bool:
+    return bool(getattr(request.state, "is_action", False))
+
+
+async def _action_validation_handler(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, ActionValidationError)
+    return JSONResponse({"ok": False, "message": exc.message}, status_code=200)
+
+
+async def _forbidden_handler(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, ForbiddenError)
+    if _is_action(request):
+        return JSONResponse({"ok": False, "message": str(exc)}, status_code=403)
+    return _h3_error(403, str(exc))
+
+
+async def _http_handler(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, StarletteHTTPException)
+    if _is_action(request):
+        # Старый defineAction ловил любое не-Forbidden исключение и отдавал
+        # общий 500: сохраняем этот контракт.
+        logger.exception("Ошибка в действии", exc_info=exc)
+        return JSONResponse({"ok": False, "message": GENERIC_ACTION_ERROR}, status_code=500)
+    message = exc.detail if isinstance(exc.detail, str) else "Ошибка запроса."
+    return _h3_error(exc.status_code, message)
+
+
+async def _unexpected_handler(request: Request, exc: Exception) -> Response:
+    logger.exception("Необработанная ошибка", exc_info=exc)
+    if _is_action(request):
+        return JSONResponse({"ok": False, "message": GENERIC_ACTION_ERROR}, status_code=500)
+    return _h3_error(500, "Internal Server Error")
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title="Школа Актива",
+        docs_url=None if settings.is_production else "/docs",
+        redoc_url=None,
+        openapi_url=None if settings.is_production else "/openapi.json",
+    )
+
+    app.add_exception_handler(ActionValidationError, _action_validation_handler)
+    app.add_exception_handler(ForbiddenError, _forbidden_handler)
+    app.add_exception_handler(StarletteHTTPException, _http_handler)
+    app.add_exception_handler(Exception, _unexpected_handler)
+
+    @app.middleware("http")
+    async def origin_guard(request: Request, call_next):  # type: ignore[no-untyped-def]
+        if not origin_allowed(request, settings):
+            return _h3_error(403, "Запрос пришёл с чужого сайта и отклонён.")
+        return await call_next(request)
+
+    app.include_router(session_router)
+    return app
+
+
+app = create_app()
