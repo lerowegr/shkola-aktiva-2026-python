@@ -29,6 +29,14 @@ class ActionValidationError(Exception):
         self.message = message
 
 
+class ThrottledError(Exception):
+    """Слишком много попыток: 429 с русским текстом, как в старом входе."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
 class NotFoundError(Exception):
     def __init__(self, message: str = "Не найдено.") -> None:
         super().__init__(message)

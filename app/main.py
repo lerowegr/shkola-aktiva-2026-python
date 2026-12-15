@@ -11,7 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.actions import GENERIC_ACTION_ERROR
 from app.api.session import router as session_router
 from app.core.config import get_settings
-from app.core.errors import ActionValidationError, ForbiddenError
+from app.core.errors import ActionValidationError, ForbiddenError, ThrottledError
 from app.middleware.origin import origin_allowed
 
 logger = logging.getLogger("sha")
@@ -36,6 +36,11 @@ async def _forbidden_handler(request: Request, exc: Exception) -> Response:
     if _is_action(request):
         return JSONResponse({"ok": False, "message": str(exc)}, status_code=403)
     return _h3_error(403, str(exc))
+
+
+async def _throttled_handler(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, ThrottledError)
+    return JSONResponse({"ok": False, "message": exc.message}, status_code=429)
 
 
 async def _http_handler(request: Request, exc: Exception) -> Response:
@@ -67,6 +72,7 @@ def create_app() -> FastAPI:
 
     app.add_exception_handler(ActionValidationError, _action_validation_handler)
     app.add_exception_handler(ForbiddenError, _forbidden_handler)
+    app.add_exception_handler(ThrottledError, _throttled_handler)
     app.add_exception_handler(StarletteHTTPException, _http_handler)
     app.add_exception_handler(Exception, _unexpected_handler)
 
@@ -76,7 +82,10 @@ def create_app() -> FastAPI:
             return _h3_error(403, "Запрос пришёл с чужого сайта и отклонён.")
         return await call_next(request)
 
+    from app.api.auth import router as auth_router
+
     app.include_router(session_router)
+    app.include_router(auth_router)
     return app
 
 

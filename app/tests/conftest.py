@@ -22,7 +22,9 @@ def db(engine: Engine) -> Iterator[Session]:
     """Сессия в транзакции, которая всегда откатывается: тесты не копят данные."""
     connection = engine.connect()
     transaction = connection.begin()
-    session = Session(bind=connection, expire_on_commit=False)
+    # Коммиты сервисов становятся release savepoint, а не концом транзакции
+    # фикстуры: после теста внешний rollback убирает всё.
+    session = Session(bind=connection, expire_on_commit=False, join_transaction_mode="create_savepoint")
     try:
         yield session
     finally:
