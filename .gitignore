@@ -1,0 +1,70 @@
+# Секреты и локальные настройки
+.env
+.env.*
+!.env.example
+.owner-password.txt
+.preview-accounts.txt
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+build/
+dist/
+site-packages/
+
+# Node / Vite
+node_modules/
+.frontend-dist/
+*.tsbuildinfo
+vite.config.*.timestamp-*
+
+# Данные, выгрузки, резервные копии
+uploads/
+backups/
+backup/
+dumps/
+artifacts/
+*.dump
+*.sql.gz
+*.sql.bz2
+*.sqlite
+*.sqlite3
+*.db
+*.xlsx
+*.csv
+*.pdf
+!docs/**/*.csv
+!docs/**/*.pdf
+
+# Тестовые и браузерные артефакты
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+.coverage-tmp/
+
+# Среда разработки
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Локальные журналы
+*.log
+logs/
