@@ -83,6 +83,7 @@ def create_app() -> FastAPI:
         return await call_next(request)
 
     from app.api.auth import router as auth_router
+    from app.api.forms import router as forms_router
     from app.api.profile import router as profile_router
     from app.api.telegram_auth import router as telegram_router
 
@@ -90,6 +91,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(telegram_router)
     app.include_router(profile_router)
+    app.include_router(forms_router)
     return app
 
 

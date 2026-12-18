@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.ids import new_cuid
 from app.core.request import RequestMeta, request_meta
+from app.core.serialization import json_ready
 from app.models import AuditLogs
 
 
@@ -31,7 +32,7 @@ def write_audit(
 ) -> None:
     # JSON-нормализация как JSON.stringify: даты и enum становятся строками,
     # undefined-поля отсутствуют.
-    normalized = json.loads(json.dumps(meta, default=str)) if meta is not None else None
+    normalized = json.loads(json.dumps(json_ready(meta))) if meta is not None else None
     session.add(
         AuditLogs(
             id=new_cuid(),
