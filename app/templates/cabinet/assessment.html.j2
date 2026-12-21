@@ -1,0 +1,27 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Центр оценки" %}
+{% set entry = "assessment" %}
+
+{% block content %}
+<div data-island="assessment" class="contents">
+  <header class="bg-ink text-paper">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+      <a href="/" class="font-display text-sm">Школа Актива</a>
+      <span class="truncate text-sm font-semibold">{{ initial.user.name if initial.user else "" }}</span>
+    </div>
+  </header>
+  <main id="main-content" class="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-8">
+    <div class="flex flex-col gap-1">
+      <a href="/cabinet" class="text-ink-soft hover:text-ink text-sm">← Кабинет</a>
+      <h1 class="font-display text-3xl">{{ initial.assessment.assessment.title if initial.assessment and initial.assessment.assessment else "Центр оценки" }}</h1>
+    </div>
+    {% if initial.assessment and initial.assessment.assessment %}
+      <p class="text-ink-soft text-sm">Ответьте на приглашение: выберите удобное время или резервный день.</p>
+    {% else %}
+      <p class="bg-card border-line rounded-3xl border p-5 text-sm">Центр оценки откроется после отправки анкеты с домашним заданием.</p>
+    {% endif %}
+    <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для работы раздела включите JavaScript в браузере.</p></noscript>
+  </main>
+</div>
+<script type="application/json" data-island-props="assessment">{{ initial | tojson }}</script>
+{% endblock %}

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block title %}{{ page_title | default("Кабинет") }} — Школа Актива{% endblock %}</title>
+  <meta name="description" content="{% block description %}Школа Актива 2026: отбор, анкета, домашнее задание, центр оценки и собеседование.{% endblock %}">
+  <meta name="theme-color" content="#252525">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Школа Актива">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="preload" href="/fonts/konkovo.woff2" as="font" type="font/woff2" crossorigin>
+  {% if entry is defined and entry %}
+    {% for css in vite_styles(entry) %}
+      <link rel="stylesheet" href="{{ css }}">
+    {% endfor %}
+  {% endif %}
+  {% block head %}{% endblock %}
+</head>
+<body class="min-h-dvh bg-paper font-sans text-ink antialiased">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:rounded-xl focus:bg-card focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:shadow-lg">К содержимому</a>
+
+  <!-- PWA-интерфейс кандидата: установка, обновление, офлайн-полоса. -->
+  <div data-island="pwa"></div>
+
+  {% block content %}{% endblock %}
+
+  <script type="application/json" data-sha-config>{{ config | tojson }}</script>
+  <script type="application/json" data-sha-user>{{ user | tojson }}</script>
+  {% if entry is defined and entry %}
+    <script type="module" src="{{ vite_script(entry) }}"></script>
+  {% endif %}
+</body>
+</html>

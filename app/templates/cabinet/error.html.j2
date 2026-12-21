@@ -1,0 +1,13 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = error_title | default("Ошибка") %}
+
+{% block content %}
+<main id="main-content" class="mx-auto flex min-h-dvh max-w-xl flex-col justify-center gap-4 px-4 py-10">
+  <h1 class="font-display text-3xl">{{ error_title | default("Страница не найдена") }}</h1>
+  <p class="text-ink-soft">{{ error_message | default("Такой страницы нет. Вернитесь в кабинет или на главную.") }}</p>
+  <div class="flex flex-col gap-2 sm:flex-row">
+    <a href="/cabinet" class="bg-accent text-accent-ink inline-flex min-h-12 items-center justify-center rounded-2xl px-5 font-semibold">В кабинет</a>
+    <a href="/" class="border-line bg-card inline-flex min-h-12 items-center justify-center rounded-2xl border px-5 font-semibold">На главную</a>
+  </div>
+</main>
+{% endblock %}

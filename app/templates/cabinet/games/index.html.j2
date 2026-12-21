@@ -1,0 +1,36 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Мини-игры" %}
+{% set entry = "games" %}
+
+{% block content %}
+<div data-island="games" class="contents">
+  <header class="bg-ink text-paper">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+      <a href="/" class="font-display text-sm">Школа Актива</a>
+      <span class="truncate text-sm font-semibold">{{ initial.user.name if initial.user else "" }}</span>
+    </div>
+  </header>
+  <main id="main-content" class="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-8">
+    <a href="/cabinet" class="text-ink-soft hover:text-ink self-start text-sm">← Кабинет</a>
+    <div class="flex flex-col gap-2">
+      <h1 class="font-display text-3xl">Мини-игры</h1>
+      <p class="text-ink-soft">
+        Пока идёт отбор — короткие игры с героями Школы. На отбор они не влияют: мастера ваши результаты не видят.
+        <a href="/cabinet/rating" class="underline">Общий рейтинг</a>.
+      </p>
+    </div>
+    <ul class="flex flex-col gap-2 text-sm">
+      <li><a class="text-accent underline" href="/cabinet/games/quiz">Тест про ША</a></li>
+      <li><a class="text-accent underline" href="/cabinet/games/memory">Пары</a></li>
+      <li><a class="text-accent underline" href="/cabinet/games/puzzle">Пятнашки</a></li>
+      <li><a class="text-accent underline" href="/cabinet/games/catch">Лови</a></li>
+      <li><a class="text-accent underline" href="/cabinet/games/tetris">Тетрис</a></li>
+      <li><a class="text-accent underline" href="/cabinet/games/pixels">Пиксели</a></li>
+      <li><a class="text-accent underline" href="/cabinet/games/snake">Змейка</a></li>
+      <li><a class="text-accent underline" href="/cabinet/games/merge">2048</a></li>
+    </ul>
+    <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для игр включите JavaScript в браузере.</p></noscript>
+  </main>
+</div>
+<script type="application/json" data-island-props="games">{{ initial | tojson }}</script>
+{% endblock %}

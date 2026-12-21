@@ -1,0 +1,38 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Рейтинг" %}
+{% set entry = "rating" %}
+
+{% block content %}
+<div data-island="rating" class="contents">
+  <header class="bg-ink text-paper">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+      <a href="/" class="font-display text-sm">Школа Актива</a>
+      <span class="truncate text-sm font-semibold">{{ initial.user.name if initial.user else "" }}</span>
+    </div>
+  </header>
+  <main id="main-content" class="mx-auto flex max-w-4xl flex-col gap-5 px-4 py-6">
+    <a href="/cabinet" class="text-ink-soft hover:text-ink self-start text-sm">← Кабинет</a>
+    <div class="flex flex-col gap-1">
+      <h1 class="font-display text-3xl">Рейтинг</h1>
+      <p class="text-ink-soft">Общий зачёт — сумма мест во всех играх. На отбор не влияет.</p>
+    </div>
+    {% if initial.overall and initial.overall.rows %}
+      <section class="bg-card border-line rounded-3xl border p-5">
+        <p class="font-semibold">В общем зачёте участвуют {{ initial.overall.players }} игроков.</p>
+        <ol class="mt-3 flex flex-col gap-1 text-sm">
+          {% for row in initial.overall.rows[:10] %}
+            <li class="flex items-center justify-between gap-3">
+              <span>{{ row.rank }}. {{ row.name }}{% if row.isMe %} · это вы{% endif %}</span>
+              <span class="tabular-nums">{{ row.points }} очков</span>
+            </li>
+          {% endfor %}
+        </ol>
+      </section>
+    {% else %}
+      <p class="bg-card border-line rounded-3xl border p-5 text-sm text-ink-soft">Пока никто не играл — станьте первым.</p>
+    {% endif %}
+    <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для переключения зачётов включите JavaScript в браузере.</p></noscript>
+  </main>
+</div>
+<script type="application/json" data-island-props="rating">{{ initial | tojson }}</script>
+{% endblock %}

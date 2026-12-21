@@ -1,0 +1,26 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Сообщения" %}
+{% set entry = "messages" %}
+
+{% block content %}
+<div data-island="messages" class="contents">
+  <header class="bg-ink text-paper">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+      <a href="/" class="font-display text-sm">Школа Актива</a>
+      <span class="truncate text-sm font-semibold">{{ initial.user.name if initial.user else "" }}</span>
+    </div>
+  </header>
+  <main id="main-content" class="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-8">
+    <div class="flex flex-col gap-1">
+      <a href="/cabinet" class="text-ink-soft hover:text-ink text-sm">← Кабинет</a>
+      <h1 class="font-display text-3xl">Сообщения</h1>
+      <p class="text-ink-soft text-sm">Вопрос организаторам — сюда или боту в Telegram, это одна и та же переписка.</p>
+    </div>
+    <section class="bg-card border-line rounded-3xl border p-5 text-sm text-ink-soft">
+      {% if initial.messages %}<p>В переписке сообщений: {{ initial.messages | length }}.</p>{% else %}<p>Сообщений пока нет.</p>{% endif %}
+    </section>
+    <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для переписки включите JavaScript в браузере.</p></noscript>
+  </main>
+</div>
+<script type="application/json" data-island-props="messages">{{ initial | tojson }}</script>
+{% endblock %}

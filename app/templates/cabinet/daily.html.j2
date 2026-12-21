@@ -1,0 +1,31 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Задание дня" %}
+{% set entry = "daily" %}
+
+{% block content %}
+<div data-island="daily" class="contents">
+  <header class="bg-ink text-paper">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+      <a href="/" class="font-display text-sm">Школа Актива</a>
+      <span class="truncate text-sm font-semibold">{{ initial.user.name if initial.user else "" }}</span>
+    </div>
+  </header>
+  <main id="main-content" class="mx-auto flex max-w-xl flex-col gap-5 px-4 py-6">
+    <a href="/cabinet" class="text-ink-soft hover:text-ink self-start text-sm">← Кабинет</a>
+    <div class="flex flex-col gap-1">
+      <h1 class="font-display text-3xl">Задание дня</h1>
+      <p class="text-ink-soft">Одна головоломка в день. Решите — и серия растёт.</p>
+      {% if initial.daily and (initial.daily.streak or initial.daily.best) %}
+        <p class="text-sm">Серия: <strong>{{ initial.daily.streak }}</strong> · лучшая {{ initial.daily.best }}</p>
+      {% endif %}
+    </div>
+    {% if initial.daily and initial.daily.solved %}
+      <p class="bg-card border-line rounded-3xl border p-6 text-center">Сегодняшнее задание уже решено. Возвращайтесь завтра — серия ждёт.</p>
+    {% else %}
+      <p class="text-ink-soft text-sm">Задание дня загрузится в браузере.</p>
+    {% endif %}
+    <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для игры включите JavaScript в браузере.</p></noscript>
+  </main>
+</div>
+<script type="application/json" data-island-props="daily">{{ initial | tojson }}</script>
+{% endblock %}
