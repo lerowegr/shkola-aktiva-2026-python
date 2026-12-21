@@ -1,0 +1,18 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Домашнее задание" %}
+
+{% block head %}
+<meta http-equiv="refresh" content="0; url=/cabinet/application">
+{% endblock %}
+
+{% block content %}
+<main id="main-content" class="mx-auto flex min-h-dvh max-w-xl flex-col justify-center gap-4 px-4 py-10">
+  <h1 class="font-display text-3xl">Домашнее задание</h1>
+  <p class="text-ink-soft">Домашнее задание — раздел анкеты. Старые ссылки ведут в анкету, там задания и поля для ссылок на работы.</p>
+  <a href="/cabinet/application" class="bg-accent text-accent-ink inline-flex min-h-12 items-center justify-center rounded-2xl px-5 font-semibold">Перейти в анкету</a>
+  <a href="/cabinet" class="text-ink-soft text-sm underline">← Кабинет</a>
+</main>
+<script>
+  window.location.replace("/cabinet/application");
+</script>
+{% endblock %}

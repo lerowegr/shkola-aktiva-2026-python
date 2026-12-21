@@ -1,0 +1,44 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Кабинет" %}
+{% set entry = "cabinet-index" %}
+
+{% block content %}
+<div data-island="cabinet-index" class="contents">
+  <header class="bg-ink text-paper">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+      <a href="/" class="flex items-center gap-2 font-display text-sm">
+        <span class="bg-lime text-ink font-display grid size-8 shrink-0 place-items-center rounded-lg text-sm leading-none">
+          <span class="relative top-[0.2em]">ША</span>
+        </span>
+        <span class="hidden sm:inline">Школа Актива</span>
+      </a>
+      <span class="truncate text-sm font-semibold">{{ initial.user.name if initial.user else "" }}</span>
+    </div>
+  </header>
+  <main id="main-content" class="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-8">
+    <div class="flex flex-col gap-2">
+      <h1 class="font-display text-2xl sm:text-3xl">
+        {% if initial.user and initial.user.firstName %}Здравствуйте, {{ initial.user.firstName }}!{% else %}Здравствуйте!{% endif %}
+      </h1>
+      <p class="text-ink-soft">
+        Вы зарегистрированы на отбор. Анкета, домашнее задание, центр оценки и
+        собеседование открываются здесь по очереди — каждый шаг в свой срок.
+      </p>
+    </div>
+    <nav aria-label="Разделы кабинета" class="grid gap-3 sm:grid-cols-2">
+      <a href="/cabinet/application" class="bg-accent text-accent-ink rounded-3xl p-5 font-semibold">Анкета</a>
+      <a href="/cabinet/assessment" class="bg-brand-orange-soft rounded-3xl p-5 font-semibold">Центр оценки</a>
+      <a href="/cabinet/interview" class="bg-ink text-paper rounded-3xl p-5 font-semibold">Собеседование</a>
+      <a href="/cabinet/participation" class="bg-card border-line rounded-3xl border p-5 font-semibold">Анкета участника</a>
+      <a href="/cabinet/daily" class="bg-brand-yellow-soft rounded-3xl p-5 font-semibold">Задание дня</a>
+      <a href="/cabinet/games" class="bg-brand-purple-soft rounded-3xl p-5 font-semibold">Мини-игры</a>
+      <a href="/cabinet/messages" class="bg-card border-line rounded-3xl border p-5 font-semibold">Сообщения</a>
+      <a href="/cabinet/settings" class="bg-card border-line rounded-3xl border p-5 font-semibold">Уведомления</a>
+      <a href="/cabinet/profile" class="bg-card border-line rounded-3xl border p-5 font-semibold">Профиль</a>
+      <a href="/cabinet/rating" class="bg-card border-line rounded-3xl border p-5 font-semibold">Рейтинг</a>
+    </nav>
+    <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для работы кабинета включите JavaScript в браузере.</p></noscript>
+  </main>
+</div>
+<script type="application/json" data-island-props="cabinet-index">{{ initial | tojson }}</script>
+{% endblock %}

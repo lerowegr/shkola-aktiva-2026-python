@@ -1,0 +1,33 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Уведомления" %}
+{% set entry = "settings" %}
+
+{% block content %}
+<div data-island="settings" class="contents">
+  <header class="bg-ink text-paper">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+      <a href="/" class="font-display text-sm">Школа Актива</a>
+      <span class="truncate text-sm font-semibold">{{ initial.user.name if initial.user else "" }}</span>
+    </div>
+  </header>
+  <main id="main-content" class="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-8">
+    <div class="flex flex-col gap-1">
+      <a href="/cabinet" class="text-ink-soft hover:text-ink text-sm">← Кабинет</a>
+      <h1 class="font-display text-3xl">Уведомления</h1>
+      <p class="text-ink-soft text-sm">На сайте уведомления видны всегда — в колокольчике. Здесь — куда ещё их присылать.</p>
+    </div>
+    <section class="bg-card border-line rounded-3xl border p-5 text-sm">
+      <p class="font-semibold">Telegram</p>
+      <p class="text-ink-soft">
+        {% if initial.telegram.linked %}Привязан{% if initial.telegram.username %} — @{{ initial.telegram.username }}{% endif %}.{% else %}Не привязан.{% endif %}
+      </p>
+    </section>
+    <section class="bg-card border-line rounded-3xl border p-5 text-sm">
+      <p class="font-semibold">Уведомления на этом устройстве</p>
+      <p class="text-ink-soft">Пуш-уведомления включаются в настройках браузера после установки приложения.</p>
+    </section>
+    <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для изменения настроек включите JavaScript в браузере.</p></noscript>
+  </main>
+</div>
+<script type="application/json" data-island-props="settings">{{ initial | tojson }}</script>
+{% endblock %}

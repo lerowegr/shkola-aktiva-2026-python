@@ -1,0 +1,23 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Приглашение" %}
+{% set entry = "invite" %}
+
+{% block content %}
+<div data-island="invite" class="contents">
+  <main id="main-content" class="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-6 px-4 py-10">
+    <span class="bg-lime text-ink font-display grid size-12 shrink-0 place-items-center rounded-2xl text-base leading-none">
+      <span class="relative top-[0.2em]">ША</span>
+    </span>
+    {% if initial.invite and initial.invite.ok %}
+      <h1 class="font-display text-3xl">{{ initial.invite.name ~ ", добро пожаловать" if initial.invite.name else "Добро пожаловать" }}</h1>
+      <p class="text-ink-soft">Придумайте пароль для входа. Логином будет почта <b>{{ initial.invite.email }}</b>.</p>
+    {% else %}
+      <h1 class="font-display text-2xl">Ссылка не работает</h1>
+      <p class="text-ink-soft">{{ initial.invite.message if initial.invite else "Приглашение не найдено." }}</p>
+      <a href="/login" class="inline-flex min-h-12 items-center justify-center rounded-2xl border border-line bg-card px-5 font-semibold">На страницу входа</a>
+    {% endif %}
+    <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для задания пароля включите JavaScript в браузере.</p></noscript>
+  </main>
+</div>
+<script type="application/json" data-island-props="invite">{{ initial | tojson }}</script>
+{% endblock %}

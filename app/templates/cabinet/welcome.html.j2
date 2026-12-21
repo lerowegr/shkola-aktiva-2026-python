@@ -1,0 +1,20 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Давай познакомимся" %}
+{% set entry = "welcome" %}
+
+{% block content %}
+<div data-island="welcome" class="contents">
+  <main id="main-content" class="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-6 px-4 py-8">
+    <div class="flex items-center gap-3">
+      <img src="/brand/mascots/green.webp" alt="" class="w-16">
+      <div class="flex flex-col gap-1">
+        <h1 class="font-display text-3xl">Давай познакомимся</h1>
+        <p class="text-ink-soft text-sm">Один раз — и дальше всё подставится само: в тест, анкету и запись на этапы.</p>
+      </div>
+    </div>
+    <p class="text-ink-soft text-sm">Заполните ФИО, курс, факультет, студенческий билет и телефон.</p>
+    <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для заполнения формы включите JavaScript в браузере.</p></noscript>
+  </main>
+</div>
+<script type="application/json" data-island-props="welcome">{{ initial | tojson }}</script>
+{% endblock %}

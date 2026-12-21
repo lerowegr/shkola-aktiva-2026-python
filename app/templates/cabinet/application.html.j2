@@ -1,0 +1,41 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Анкета" %}
+{% set entry = "application" %}
+
+{% block content %}
+<div data-island="application" class="contents">
+  <header class="bg-ink text-paper">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+      <a href="/" class="font-display text-sm">Школа Актива</a>
+      <span class="truncate text-sm font-semibold">{{ initial.user.name if initial.user else "" }}</span>
+    </div>
+  </header>
+  <main id="main-content" class="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-8">
+    <a href="/cabinet" class="text-ink-soft hover:text-ink text-sm">← Кабинет</a>
+    <h1 class="font-display text-3xl">Анкета</h1>
+    {% if initial.application and initial.application.data %}
+      <p class="text-ink-soft">{{ initial.application.data.seasonTitle }}</p>
+      {% if initial.application.data.application.status == "SUBMITTED" %}
+        <div class="bg-brand-green-soft rounded-3xl p-5">
+          <p class="font-display text-xl">Вы уже заполнили анкету ✨</p>
+          <p class="text-ink-soft text-sm">Анкета и домашнее задание отправлены. Изменить их уже нельзя.</p>
+        </div>
+      {% elif initial.application.data.stage.state == "upcoming" %}
+        <div class="bg-brand-yellow-soft rounded-3xl p-5">
+          <p class="font-semibold">Приём анкет ещё не открыт</p>
+        </div>
+      {% elif initial.application.data.stage.state == "closed" %}
+        <div class="bg-brand-red-soft rounded-3xl p-5">
+          <p class="font-semibold">Приём анкет закрыт</p>
+        </div>
+      {% else %}
+        <p class="text-ink-soft text-sm">Заполните анкету по шагам. Ответы сохраняются автоматически. Домашнее задание — последний раздел.</p>
+      {% endif %}
+    {% else %}
+      <p class="text-ink-soft">Отбор ещё не начался.</p>
+    {% endif %}
+    <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для заполнения анкеты включите JavaScript в браузере.</p></noscript>
+  </main>
+</div>
+<script type="application/json" data-island-props="application">{{ initial | tojson }}</script>
+{% endblock %}

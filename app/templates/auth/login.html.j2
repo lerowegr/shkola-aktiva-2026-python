@@ -1,0 +1,24 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Вход" %}
+{% set entry = "login" %}
+
+{% block content %}
+<div data-island="login" class="contents">
+  <main id="main-content" class="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-8 px-4 py-10">
+    <a href="/" class="flex items-center gap-2 self-start font-display text-sm">
+      <span class="bg-lime text-ink font-display grid size-9 shrink-0 place-items-center rounded-xl text-sm leading-none">
+        <span class="relative top-[0.2em]">ША</span>
+      </span>
+      Школа Актива 2026
+    </a>
+    <h1 class="font-display text-3xl">Вход</h1>
+    <p class="text-ink-soft">Войдите через Telegram или по логину и паролю. Регистрация участника — через Telegram-бота.</p>
+    <div class="flex flex-col gap-3">
+      <a href="/tg" class="inline-flex min-h-12 items-center justify-center rounded-2xl border border-line bg-card px-5 font-semibold">Открыть мини-приложение в Telegram</a>
+      <a href="/" class="text-accent text-center text-sm font-medium hover:underline">На главную</a>
+    </div>
+    <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для входа включите JavaScript в браузере.</p></noscript>
+  </main>
+</div>
+<script type="application/json" data-island-props="login">{{ initial | tojson }}</script>
+{% endblock %}

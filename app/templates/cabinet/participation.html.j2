@@ -1,0 +1,27 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Анкета участника" %}
+{% set entry = "participation" %}
+
+{% block content %}
+<div data-island="participation" class="contents">
+  <header class="bg-ink text-paper">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+      <a href="/" class="font-display text-sm">Школа Актива</a>
+      <span class="truncate text-sm font-semibold">{{ initial.user.name if initial.user else "" }}</span>
+    </div>
+  </header>
+  <main id="main-content" class="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-8">
+    <a href="/cabinet" class="text-accent text-sm font-semibold">← В личный кабинет</a>
+    <h1 class="font-display text-3xl">Анкета участника</h1>
+    {% if initial.form and initial.form.submitted %}
+      <p role="status" class="bg-brand-green-soft text-ok rounded-2xl p-4 font-semibold">Ваши данные успешно отправлены организаторам</p>
+    {% elif initial.form %}
+      <p class="text-ink-soft text-sm">Подтвердите участие в Школе Актива и заполните данные для расселения.</p>
+    {% else %}
+      <p class="text-ink-soft">Анкета откроется после приглашения организаторов.</p>
+    {% endif %}
+    <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для заполнения анкеты включите JavaScript в браузере.</p></noscript>
+  </main>
+</div>
+<script type="application/json" data-island-props="participation">{{ initial | tojson }}</script>
+{% endblock %}

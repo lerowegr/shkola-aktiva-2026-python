@@ -1,0 +1,30 @@
+{% extends "cabinet/_base.html.j2" %}
+{% set page_title = "Подтверждение приезда" %}
+{% set entry = "arrival" %}
+
+{% block content %}
+<div data-island="arrival" class="contents">
+  <header class="bg-ink text-paper">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+      <a href="/" class="font-display text-sm">Школа Актива</a>
+      <span class="truncate text-sm font-semibold">{{ initial.user.name if initial.user else "" }}</span>
+    </div>
+  </header>
+  <main id="main-content" class="mx-auto max-w-xl px-4 py-8 sm:py-12">
+    <section class="border-line bg-card grid gap-5 rounded-3xl border p-5 sm:p-8">
+      {% if initial.poll and initial.poll.answered %}
+        <h1 class="font-display text-3xl" role="status">Спасибо за твой ответ</h1>
+      {% elif initial.poll %}
+        <h1 class="font-display text-3xl break-words">{{ initial.poll.title }}</h1>
+        {% if initial.poll.body %}<p class="text-ink-soft break-words whitespace-pre-line">{{ initial.poll.body }}</p>{% endif %}
+        <p class="text-ink-soft text-sm">Выберите вариант ответа в браузере.</p>
+      {% else %}
+        <h1 class="font-display text-2xl">Опрос недоступен</h1>
+        <p class="text-ink-soft" role="alert">Опрос недоступен. Обратись к организаторам.</p>
+      {% endif %}
+      <noscript><p class="bg-brand-yellow-soft rounded-2xl px-4 py-3 text-sm">Для ответа на опрос включите JavaScript в браузере.</p></noscript>
+    </section>
+  </main>
+</div>
+<script type="application/json" data-island-props="arrival">{{ initial | tojson }}</script>
+{% endblock %}

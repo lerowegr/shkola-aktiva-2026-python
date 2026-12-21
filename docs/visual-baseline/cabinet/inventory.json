@@ -1,0 +1,28 @@
+{
+  "scope": "ticket-28 candidate cabinet",
+  "sourceBaseline": "654630f6b621fa6543e0f0899509a74cb2721ec1",
+  "viewports": [
+    { "name": "desktop", "width": 1280, "height": 900 },
+    { "name": "mobile", "width": 375, "height": 812 }
+  ],
+  "screens": [
+    { "url": "/login", "island": "login", "entry": "entries/login.ts", "title": "Вход", "states": ["guest", "invalid-password", "telegram", "demo"] },
+    { "url": "/password", "island": "password", "entry": "entries/password.ts", "title": "Новый пароль", "states": ["temporary-password", "validation", "saving"] },
+    { "url": "/invite/{token}", "island": "invite", "entry": "entries/invite.ts", "title": "Приглашение", "states": ["valid", "used", "expired", "not-found"] },
+    { "url": "/cabinet/welcome", "island": "welcome", "entry": "entries/welcome.ts", "title": "Давай познакомимся", "states": ["empty", "validation", "credentials"] },
+    { "url": "/cabinet", "island": "cabinet-index", "entry": "entries/cabinet-index.ts", "title": "Кабинет", "states": ["new", "draft", "submitted", "assessment", "interview", "results", "no-season"] },
+    { "url": "/cabinet/application", "island": "application", "entry": "entries/application.ts", "title": "Анкета", "states": ["empty", "upcoming", "closed", "draft", "saving", "submit-error", "submitted", "readonly"] },
+    { "url": "/cabinet/homework", "redirect": "/cabinet/application" },
+    { "url": "/cabinet/assessment", "island": "assessment", "entry": "entries/assessment.ts", "title": "Центр оценки", "states": ["empty", "invite", "slots", "reserve", "declined", "error"] },
+    { "url": "/cabinet/interview", "island": "interview", "entry": "entries/interview.ts", "title": "Собеседование", "states": ["not-allowed", "upcoming", "open", "booking", "reschedule", "cancelled", "past", "passed", "rejected", "no-slots"] },
+    { "url": "/cabinet/messages", "island": "messages", "entry": "entries/messages.ts", "title": "Сообщения", "states": ["empty", "thread", "sending", "error"] },
+    { "url": "/cabinet/participation", "island": "participation", "entry": "entries/participation.ts", "title": "Анкета участника", "states": ["empty", "attendance", "details", "minor", "scan-received", "success", "error"] },
+    { "url": "/cabinet/profile", "island": "profile", "entry": "entries/profile.ts", "title": "Профиль", "states": ["avatar", "fallback", "saved", "error", "uploading"] },
+    { "url": "/cabinet/settings", "island": "settings", "entry": "entries/settings.ts", "title": "Уведомления", "states": ["telegram-linked", "telegram-unlinked", "push-off", "push-on", "push-denied", "push-needs-install", "toggle-error"] },
+    { "url": "/cabinet/rating", "island": "rating", "entry": "entries/rating.ts", "title": "Рейтинг", "states": ["overall", "overall-empty", "game-board", "game-empty", "loading", "error"] },
+    { "url": "/cabinet/daily", "island": "daily", "entry": "entries/daily.ts", "title": "Задание дня", "states": ["unsolved", "solved", "error"] },
+    { "url": "/cabinet/games", "island": "games", "entry": "entries/games.ts", "title": "Мини-игры", "states": ["list", "quiz-done", "empty", "error"] },
+    { "url": "/cabinet/games/{game}", "island": "game", "entry": "entries/game.ts", "title": "Игра", "states": ["ready", "playing", "paused", "result", "board", "quiz", "not-found"] },
+    { "url": "/cabinet/arrival/{id}", "island": "arrival", "entry": "entries/arrival.ts", "title": "Подтверждение приезда", "states": ["poll", "answered", "unavailable", "error"] }
+  ]
+}
