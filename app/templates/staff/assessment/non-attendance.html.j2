@@ -1,0 +1,62 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "ЦО не пройден — по дням" %}
+{% set current_path = current_path|default('/staff/assessment/non-attendance') %}
+{% from "staff/_ui.html.j2" import icon, faculty_filter %}
+{% block page_id %}staff-non-attendance{% endblock %}
+{% block content %}
+{% set report = data|default({}) %}
+{% set all_days = report.days|default([]) %}
+{% set selected_day = day|default('') %}
+{% set selected_faculty = report.faculty|default(faculty|default('')) %}
+{% set shown_days = [] %}
+{% for item in all_days %}{% if not selected_day or item.key == selected_day %}{% set _ = shown_days.append(item) %}{% endif %}{% endfor %}
+{% macro day_title(d) %}{% if d.day %}{{ (d.day ~ 'T12:00:00+03:00')|msk_format('EEEE, d MMMM') }}{% if d.reserve %} · резерв{% endif %}{% elif d.reserve %}Резерв — день не выбран{% else %}Без назначенного дня{% endif %}{% endmacro %}
+<div class="page page--mid">
+  <a class="link" href="/staff/assessment">← Центр оценки</a>
+  <div class="page-head-row">
+    <div class="page-head">
+      <h1 class="font-display">ЦО не пройден — по дням</h1>
+      <p class="page-lead">Кандидаты без отметки «пришёл» после завершившегося дня ЦО. Резерв включён. Приходившие на ЦО смогут записаться на собеседование после отметки явки организатором.</p>
+    </div>
+    <a class="btn btn--ghost btn--inline" href="{{ current_path }}">{{ icon('refresh', 'icon') }} Обновить</a>
+  </div>
+  <div class="filter-bar">
+    {{ faculty_filter(selected_faculty) }}
+    <label class="field" style="min-width:12rem;flex:1">
+      <span class="sr-only">День ЦО</span>
+      <select class="select" data-query-param="day" aria-label="День ЦО">
+        <option value="">Все дни и резерв</option>
+        {% for d in all_days %}
+        <option value="{{ d.key }}"{% if selected_day == d.key %} selected{% endif %}>{{ day_title(d) }} · {{ d.people|default([])|length }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+  {% if error is defined and error %}<p class="text-danger small" role="alert">Не удалось загрузить список. Попробуйте обновить страницу.</p>{% endif %}
+  {% if data is defined and data %}
+  {% set selected_count = namespace(n=0) %}{% for d in shown_days %}{% set selected_count.n = selected_count.n + (d.people|default([])|length) %}{% endfor %}
+  <p class="small strong">Всего: {{ report.total|default(0) }}{% if selected_day %} · в выбранном дне: {{ selected_count.n }}{% endif %}</p>
+  {% endif %}
+  <p class="muted xs">При отсутствии выбранного времени указан день приглашения; ожидающие резерв отнесены к резерву. Каждый кандидат показан один раз. Анкеты и оценки сохранены.</p>
+
+  {% for d in shown_days %}
+  <section class="card">
+    <h2 class="font-display first-letter" style="font-size:1.3rem">{{ day_title(d) }} · {{ d.people|default([])|length }}</h2>
+    {% if not d.people %}
+    <p class="muted small">Таких кандидатов в этот день нет.</p>
+    {% else %}
+    <ul class="mini-list" style="border-top:1px solid var(--color-line);padding-top:0.5rem">
+      {% for person in d.people %}
+      <li>
+        <a class="link" href="/staff/applications/{{ person.id }}?from=all"><strong>{{ person.name }}</strong>{% if person.faculty %}<span class="muted" style="font-weight:400"> · {{ person.faculty }}</span>{% endif %}</a>
+        <span class="text-danger xs">ЦО не пройден</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% else %}
+  <p class="empty-state">Нет данных.</p>
+  {% endfor %}
+</div>
+{% endblock %}

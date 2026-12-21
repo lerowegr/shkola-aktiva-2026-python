@@ -1,0 +1,46 @@
+{% from "staff/_ui.html.j2" import icon %}
+{#- Подгруппа ЦО: group (или none), session_id, faculties, reserve, pool, suggested_title. -#}
+<form class="stack" method="post" action="/api/staff/assessment/group" data-action="/api/staff/assessment/group" data-success="reload" data-notice-scope>
+  {% if group %}<input type="hidden" name="id" value="{{ group.id }}">{% endif %}
+  <input type="hidden" name="sessionId" value="{{ session_id }}">
+  <label class="field">
+    <span class="field-label">Название подгруппы</span>
+    <input class="input" name="title" maxlength="80" value="{{ group.title if group else suggested_title|default('Подгруппа 1') }}" placeholder="Подгруппа 1" required>
+  </label>
+  <label class="field">
+    <span class="field-label">Факультет подгруппы</span>
+    <select class="select" name="faculty" aria-label="Факультет подгруппы"{% if not reserve and (not group or group.faculty is not none) %} required{% endif %}>
+      <option value=""{% if not reserve and not group %} disabled{% endif %}>
+        {{ 'Резерв — все факультеты' if reserve else ('Историческая общая подгруппа' if group and group.faculty is none else 'Выберите факультет') }}
+      </option>
+      {% for faculty in (faculties if faculties else FACULTIES) %}
+      <option value="{{ faculty }}"{% if group and group.faculty == faculty %} selected{% endif %}>{{ faculty }}</option>
+      {% endfor %}
+    </select>
+    {% if reserve %}<span class="field-hint">«Резерв — все факультеты» — общая подгруппа: в неё можно положить кандидата любого факультета. Иначе — только своего факультета.</span>
+    {% else %}<span class="field-hint">Переносы разрешены только между подгруппами одного времени и факультета.</span>{% endif %}
+  </label>
+  <fieldset class="stack stack--sm">
+    <legend class="small strong">Эксперты — оценивают всех кандидатов подгруппы</legend>
+    {% if not pool %}
+    <p class="muted small">Мастеров отбора пока нет — их добавляют в «Админка → Люди».</p>
+    {% else %}
+    <div class="grid-2">
+      {% for person in pool %}
+      {% set checked = group and person.id in (group.experts|map(attribute='id')|list) %}
+      <label class="check">
+        <input type="checkbox" name="experts" value="{{ person.id }}" class="check-input"{% if checked %} checked{% endif %}>
+        <span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span>
+        <span class="check-label">{{ person.name }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </fieldset>
+  <p class="muted xs">Эксперты сохраняются вторым запросом после создания подгруппы — как в исходной форме.</p>
+  <div data-notice></div>
+  <div class="row">
+    <button type="submit" class="btn btn--primary btn--inline">{{ 'Сохранить' if group else 'Создать подгруппу' }}</button>
+    <button type="button" class="btn btn--ghost btn--inline" data-reveal-close="{{ '#edit-group-' ~ group.id if group else '#group-form-new' }}">Отмена</button>
+  </div>
+</form>

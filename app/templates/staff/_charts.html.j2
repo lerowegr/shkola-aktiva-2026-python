@@ -1,0 +1,489 @@
+{#- Доступные SVG-графики дашбордов: одна ось, тонкие столбики со
+    скруглённой вершиной, легенда при двух и более рядах, подсказка
+    наведением и с клавиатуры (staff.js), таблица данных под графиком.
+    Цвета рядов приходят из бренд-палитры (--color-brand-* / hex). -#}
+
+{% macro stat(label, value, note=None, good=False) %}
+<div class="stat-card">
+  <p class="stat-label">{{ label }}</p>
+  <p class="stat-value">{{ value }}</p>
+  {% if note %}<p class="stat-note{% if good %} is-good{% endif %}">{{ note }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro card(title, hint=None, id=None) %}
+<section class="dash-card"{% if id %} id="{{ id }}"{% endif %}>
+  <header class="dash-card-head">
+    <h2 class="dash-card-title">{{ title }}</h2>
+    {% if hint %}<p class="dash-card-hint">{{ hint }}</p>{% endif %}
+  </header>
+  {% if caller is defined %}{{ caller() }}{% endif %}
+</section>
+{% endmacro %}
+
+{% macro legend(series) %}
+{% if series|length >= 1 %}
+<ul class="chart-legend" aria-label="Легенда графика">
+  {% for item in series %}
+  <li><span class="chart-swatch" style="background: {{ item.color }}" aria-hidden="true"></span><span>{{ item.name }}</span></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endmacro %}
+
+{% macro chart_table(caption, labels, series, total_label='Всего', total_values=None, label_header='День') %}
+<details class="chart-table">
+  <summary>Таблица данных: {{ caption }}</summary>
+  <div class="table-wrap" role="region" aria-label="Таблица: {{ caption }}" tabindex="0">
+    <table>
+      <caption>{{ caption }}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{{ label_header }}</th>
+          {% for item in series %}<th scope="col" class="num">{{ item.name }}</th>{% endfor %}
+          {% if total_values is not none %}<th scope="col" class="num">{{ total_label }}</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for label in labels %}
+        {% set idx = loop.index0 %}
+        <tr>
+          <th scope="row">{{ label }}</th>
+          {% for item in series %}
+            {% set value = item['values'][idx] if idx < item['values']|length and item['values'][idx] is not none else 0 %}
+            <td class="num">{{ value|format_count }}</td>
+          {% endfor %}
+          {% if total_values is not none and idx < total_values|length %}<td class="num"><strong>{{ total_values[idx]|format_count }}</strong></td>{% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</details>
+{% endmacro %}
+
+{% macro bar_list(rows, empty='Нет данных.') %}
+{% if not rows %}
+<p class="muted">{{ empty }}</p>
+{% else %}
+{% set ns = namespace(max=1) %}
+{% for row in rows %}{% if row.value > ns.max %}{% set ns.max = row.value %}{% endif %}{% endfor %}
+<ul class="bar-list">
+  {% for row in rows %}
+  <li class="bar-list-row"{% if row.hint %} tabindex="0" aria-label="{{ row.label }}: {{ row.value|format_count }}{% if row.share %}, {{ row.share }}{% endif %}. {{ row.hint }}"{% endif %}>
+    <div class="bar-list-head">
+      <span class="bar-list-label">{{ row.label }}</span>
+      <span class="bar-list-value"><strong>{{ row.value|format_count }}</strong>{% if row.share %} <span class="muted">· {{ row.share }}</span>{% endif %}</span>
+    </div>
+    <div class="bar-list-track" aria-hidden="true">
+      <div class="bar-list-bar" style="width: {% if row.value > 0 %}max(2px, {{ (row.value / ns.max * 100)|round(2) }}%){% else %}0{% endif %}"></div>
+    </div>
+    {% if row.hint %}<p class="chart-tip chart-tip--inline" role="tooltip">{{ row.hint }}</p>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endmacro %}
+
+{% macro columns_chart(chart_id, labels, series, caption, stacked=True, height=220) %}
+{% if not labels %}
+<p class="muted">Нет данных для графика.</p>
+{% else %}
+{% set width = 640 %}
+{% set pad_top = 22 %}
+{% set pad_right = 12 %}
+{% set pad_bottom = 30 %}
+{% set pad_left = 36 %}
+{% set plot_w = width - pad_left - pad_right %}
+{% set plot_h = height - pad_top - pad_bottom %}
+{% set n = labels|length %}
+{% set ns = namespace(maximum=0) %}
+{% for i in range(n) %}
+  {% set row = namespace(total=0) %}
+  {% for item in series %}
+    {% set value = item['values'][i] if i < item['values']|length and item['values'][i] is not none else 0 %}
+    {% if stacked %}{% set row.total = row.total + value %}{% else %}{% if value > row.total %}{% set row.total = value %}{% endif %}{% endif %}
+  {% endfor %}
+  {% if row.total > ns.maximum %}{% set ns.maximum = row.total %}{% endif %}
+{% endfor %}
+{% set scale = ns.maximum|nice_scale %}
+{% set band = plot_w / (n if n > 0 else 1) %}
+{% set bar_w = ([36, band - 6]|min if stacked else ([band / (series|length if series|length > 0 else 1) - 3, 22]|min)) %}
+{% set bar_w = [2, bar_w]|max %}
+{% set totals = [] %}
+<div class="chart-wrap" data-chart="columns" data-chart-id="{{ chart_id }}">
+  {{ legend(series) }}
+  <div class="chart-canvas" style="height: {{ height }}px">
+    <svg class="chart-svg" viewBox="0 0 {{ width }} {{ height }}" width="100%" height="{{ height }}" preserveAspectRatio="none" tabindex="0" role="img" aria-label="{{ caption }}" aria-describedby="{{ chart_id }}-table">
+      <title>{{ caption }}</title>
+      <g class="chart-grid">
+        {% for tick in scale.ticks %}
+        {% set ty = pad_top + plot_h - (tick / scale.max * plot_h) %}
+        <line x1="{{ pad_left }}" x2="{{ width - pad_right }}" y1="{{ ty }}" y2="{{ ty }}"></line>
+        <text x="{{ pad_left - 6 }}" y="{{ ty + 4 }}" text-anchor="end">{{ tick|format_count }}</text>
+        {% endfor %}
+      </g>
+      {% for i in range(n) %}
+        {% set cx = pad_left + band * (i + 0.5) %}
+        {% if stacked %}
+          {% set st = namespace(base=pad_top + plot_h, top_index=-1, total=0) %}
+          {% for item in series %}
+            {% set value = item['values'][i] if i < item['values']|length and item['values'][i] is not none else 0 %}
+            {% if value > 0 %}{% set st.top_index = loop.index0 %}{% set st.total = st.total + value %}{% endif %}
+          {% endfor %}
+          {% for item in series %}
+            {% set value = item['values'][i] if i < item['values']|length and item['values'][i] is not none else 0 %}
+            {% if value > 0 %}
+              {% set seg_h = value / scale.max * plot_h %}
+              {% set seg_y = st.base - seg_h %}
+              {% if loop.index0 == st.top_index %}
+                <path class="chart-bar" data-index="{{ i }}" d="{{ column_path(cx - bar_w / 2, seg_y, bar_w, seg_h) }}" fill="{{ item.color }}"></path>
+              {% else %}
+                <rect class="chart-bar" data-index="{{ i }}" x="{{ cx - bar_w / 2 }}" y="{{ seg_y }}" width="{{ bar_w }}" height="{{ seg_h }}" fill="{{ item.color }}"></rect>
+              {% endif %}
+              {% set st.base = seg_y %}
+            {% endif %}
+          {% endfor %}
+          {% if st.total > 0 and band >= 34 %}
+            <text class="chart-total" x="{{ cx }}" y="{{ pad_top + plot_h - (st.total / scale.max * plot_h) - 6 }}" text-anchor="middle">{{ st.total|format_count }}</text>
+          {% endif %}
+          <rect class="chart-hit" data-index="{{ i }}" x="{{ pad_left + band * i }}" y="{{ pad_top }}" width="{{ band }}" height="{{ plot_h }}" fill="transparent"></rect>
+        {% else %}
+          {% set group_w = ([band - 8, series|length * 22]|min) %}
+          {% set bw = [3, group_w / (series|length if series|length > 0 else 1)]|max %}
+          {% set gx = pad_left + band * i + (band - group_w) / 2 %}
+          {% for item in series %}
+            {% set value = item['values'][i] if i < item['values']|length and item['values'][i] is not none else 0 %}
+            {% set bar_h = value / scale.max * plot_h %}
+            {% set bar_y = pad_top + plot_h - bar_h %}
+            {% if value > 0 %}
+            <path class="chart-bar" data-index="{{ i }}" d="{{ column_path(gx + bw * loop.index0, bar_y, bw - 2, bar_h, 3) }}" fill="{{ item.color }}"></path>
+            {% endif %}
+          {% endfor %}
+          <rect class="chart-hit" data-index="{{ i }}" x="{{ pad_left + band * i }}" y="{{ pad_top }}" width="{{ band }}" height="{{ plot_h }}" fill="transparent"></rect>
+        {% endif %}
+        {% if i == 0 or i == n - 1 or n <= 8 %}
+          <text class="chart-axis-label" x="{{ cx }}" y="{{ height - 8 }}" text-anchor="middle">{{ labels[i] }}</text>
+        {% endif %}
+      {% endfor %}
+      <g class="chart-focus" aria-hidden="true"></g>
+    </svg>
+    <div class="chart-tip" data-chart-tip role="status" aria-live="polite" hidden></div>
+  </div>
+  <script type="application/json" data-chart-data>{{ {'labels': labels, 'series': series, 'caption': caption, 'stacked': stacked, 'unit': 'count'}|tojson }}</script>
+  <div id="{{ chart_id }}-table">{{ chart_table(caption, labels, series, total_values=totals if totals else none) }}</div>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro columns_total_chart(chart_id, labels, series, caption, height=220) %}
+{#- Стопка с колонкой «Всего» в таблице (например, прохождение по дням). -#}
+{% set totals = [] %}
+{% for i in range(labels|length) %}
+  {% set row = namespace(total=0) %}
+  {% for item in series %}
+    {% if i < item['values']|length and item['values'][i] is not none %}{% set row.total = row.total + item['values'][i] %}{% endif %}
+  {% endfor %}
+  {% set _ = totals.append(row.total) %}
+{% endfor %}
+{% set totals_ns = namespace(values=totals) %}
+{% set width = 640 %}
+{% set height = height %}
+{% set pad_top = 22 %}{% set pad_right = 12 %}{% set pad_bottom = 30 %}{% set pad_left = 36 %}
+{% set plot_w = width - pad_left - pad_right %}
+{% set plot_h = height - pad_top - pad_bottom %}
+{% set n = labels|length %}
+{% set ns = namespace(maximum=0) %}
+{% for total in totals %}{% if total > ns.maximum %}{% set ns.maximum = total %}{% endif %}{% endfor %}
+{% set scale = ns.maximum|nice_scale %}
+{% set band = plot_w / (n if n > 0 else 1) %}
+{% set bar_w = [2, [36, band - 6]|min]|max %}
+<div class="chart-wrap" data-chart="columns" data-chart-id="{{ chart_id }}">
+  {{ legend(series) }}
+  <div class="chart-canvas" style="height: {{ height }}px">
+    <svg class="chart-svg" viewBox="0 0 {{ width }} {{ height }}" width="100%" height="{{ height }}" preserveAspectRatio="none" tabindex="0" role="img" aria-label="{{ caption }}">
+      <title>{{ caption }}</title>
+      <g class="chart-grid">
+        {% for tick in scale.ticks %}
+        {% set ty = pad_top + plot_h - (tick / scale.max * plot_h) %}
+        <line x1="{{ pad_left }}" x2="{{ width - pad_right }}" y1="{{ ty }}" y2="{{ ty }}"></line>
+        <text x="{{ pad_left - 6 }}" y="{{ ty + 4 }}" text-anchor="end">{{ tick|format_count }}</text>
+        {% endfor %}
+      </g>
+      {% for i in range(n) %}
+        {% set cx = pad_left + band * (i + 0.5) %}
+        {% set st = namespace(base=pad_top + plot_h, top_index=-1) %}
+        {% for item in series %}
+          {% set value = item['values'][i] if i < item['values']|length and item['values'][i] is not none else 0 %}
+          {% if value > 0 %}{% set st.top_index = loop.index0 %}{% endif %}
+        {% endfor %}
+        {% for item in series %}
+          {% set value = item['values'][i] if i < item['values']|length and item['values'][i] is not none else 0 %}
+          {% if value > 0 %}
+            {% set seg_h = value / scale.max * plot_h %}
+            {% set seg_y = st.base - seg_h %}
+            {% if loop.index0 == st.top_index %}
+              <path class="chart-bar" data-index="{{ i }}" d="{{ column_path(cx - bar_w / 2, seg_y, bar_w, seg_h) }}" fill="{{ item.color }}"></path>
+            {% else %}
+              <rect class="chart-bar" data-index="{{ i }}" x="{{ cx - bar_w / 2 }}" y="{{ seg_y }}" width="{{ bar_w }}" height="{{ seg_h }}" fill="{{ item.color }}"></rect>
+            {% endif %}
+            {% set st.base = seg_y %}
+          {% endif %}
+        {% endfor %}
+        {% if totals[i] > 0 and band >= 34 %}
+          <text class="chart-total" x="{{ cx }}" y="{{ pad_top + plot_h - (totals[i] / scale.max * plot_h) - 6 }}" text-anchor="middle">{{ totals[i]|format_count }}</text>
+        {% endif %}
+        <rect class="chart-hit" data-index="{{ i }}" x="{{ pad_left + band * i }}" y="{{ pad_top }}" width="{{ band }}" height="{{ plot_h }}" fill="transparent"></rect>
+        {% if i == 0 or i == n - 1 or n <= 12 %}
+          <text class="chart-axis-label" x="{{ cx }}" y="{{ height - 8 }}" text-anchor="middle">{{ labels[i] }}</text>
+        {% endif %}
+      {% endfor %}
+    </svg>
+    <div class="chart-tip" data-chart-tip role="status" aria-live="polite" hidden></div>
+  </div>
+  <script type="application/json" data-chart-data>{{ {'labels': labels, 'series': series, 'caption': caption, 'stacked': true, 'unit': 'count'}|tojson }}</script>
+  {{ chart_table(caption, labels, series, total_values=totals) }}
+</div>
+{% endmacro %}
+
+{% macro grouped_chart(chart_id, labels, series, caption, values=False, height=220) %}
+{% if not labels %}
+<p class="muted">Нет данных для графика.</p>
+{% else %}
+{% set width = 640 %}{% set height = height %}
+{% set pad_top = 22 %}{% set pad_right = 12 %}{% set pad_bottom = 34 %}{% set pad_left = 36 %}
+{% set plot_w = width - pad_left - pad_right %}
+{% set plot_h = height - pad_top - pad_bottom %}
+{% set n = labels|length %}
+{% set ns = namespace(maximum=0) %}
+{% for item in series %}{% for value in item['values'] %}{% if value is not none and value > ns.maximum %}{% set ns.maximum = value %}{% endif %}{% endfor %}{% endfor %}
+{% set scale = ns.maximum|nice_scale %}
+{% set band = plot_w / (n if n > 0 else 1) %}
+{% set group_w = [band - 8, series|length * 22]|min %}
+{% set bar_w = [3, group_w / (series|length if series|length > 0 else 1)]|max %}
+<div class="chart-wrap" data-chart="grouped" data-chart-id="{{ chart_id }}">
+  <div class="chart-canvas" style="height: {{ height }}px">
+    <svg class="chart-svg" viewBox="0 0 {{ width }} {{ height }}" width="100%" height="{{ height }}" preserveAspectRatio="none" tabindex="0" role="img" aria-label="{{ caption }}">
+      <title>{{ caption }}</title>
+      <g class="chart-grid">
+        {% for tick in scale.ticks %}
+        {% set ty = pad_top + plot_h - (tick / scale.max * plot_h) %}
+        <line x1="{{ pad_left }}" x2="{{ width - pad_right }}" y1="{{ ty }}" y2="{{ ty }}"></line>
+        <text x="{{ pad_left - 6 }}" y="{{ ty + 4 }}" text-anchor="end">{{ tick|format_count }}</text>
+        {% endfor %}
+      </g>
+      {% for i in range(n) %}
+        {% set gx = pad_left + band * i + (band - group_w) / 2 %}
+        {% for item in series %}
+          {% set value = item['values'][i] if i < item['values']|length and item['values'][i] is not none else 0 %}
+          {% set bar_h = value / scale.max * plot_h %}
+          {% set bar_y = pad_top + plot_h - bar_h %}
+          {% if value > 0 %}
+          <path class="chart-bar" data-index="{{ i }}" d="{{ column_path(gx + bar_w * loop.index0, bar_y, bar_w - 2, bar_h, 3) }}" fill="{{ item.color }}"></path>
+          {% if values %}<text class="chart-total" x="{{ gx + bar_w * loop.index0 + (bar_w - 2) / 2 }}" y="{{ bar_y - 4 }}" text-anchor="middle">{{ value|format_count }}</text>{% endif %}
+          {% endif %}
+        {% endfor %}
+        <rect class="chart-hit" data-index="{{ i }}" x="{{ pad_left + band * i }}" y="{{ pad_top }}" width="{{ band }}" height="{{ plot_h }}" fill="transparent"></rect>
+        <text class="chart-axis-label" x="{{ pad_left + band * (i + 0.5) }}" y="{{ height - 10 }}" text-anchor="middle">{{ labels[i] }}</text>
+      {% endfor %}
+    </svg>
+    <div class="chart-tip" data-chart-tip role="status" aria-live="polite" hidden></div>
+  </div>
+  <script type="application/json" data-chart-data>{{ {'labels': labels, 'series': series, 'caption': caption, 'stacked': false, 'unit': 'count'}|tojson }}</script>
+  {{ legend(series) }}
+  {{ chart_table(caption, labels, series) }}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro line_chart(chart_id, labels, series, caption, height=220) %}
+{% if not labels %}
+<p class="muted">Нет данных для графика.</p>
+{% else %}
+{% set width = 640 %}{% set height = height %}
+{% set pad_top = 14 %}{% set pad_right = 12 %}{% set pad_bottom = 30 %}{% set pad_left = 38 %}
+{% set plot_w = width - pad_left - pad_right %}
+{% set plot_h = height - pad_top - pad_bottom %}
+{% set n = labels|length %}
+{% set ns = namespace(maximum=0) %}
+{% for item in series %}{% for value in item['values'] %}{% if value is not none and value > ns.maximum %}{% set ns.maximum = value %}{% endif %}{% endfor %}{% endfor %}
+{% set scale = ns.maximum|nice_scale %}
+<div class="chart-wrap" data-chart="line" data-chart-id="{{ chart_id }}">
+  {{ legend(series) }}
+  <div class="chart-canvas" style="height: {{ height }}px">
+    <svg class="chart-svg" viewBox="0 0 {{ width }} {{ height }}" width="100%" height="{{ height }}" preserveAspectRatio="none" tabindex="0" role="img" aria-label="{{ caption }}">
+      <title>{{ caption }}</title>
+      <g class="chart-grid">
+        {% for tick in scale.ticks %}
+        {% set ty = pad_top + plot_h - (tick / scale.max * plot_h) %}
+        <line x1="{{ pad_left }}" x2="{{ width - pad_right }}" y1="{{ ty }}" y2="{{ ty }}"></line>
+        <text x="{{ pad_left - 6 }}" y="{{ ty + 4 }}" text-anchor="end">{{ tick|format_count }}</text>
+        {% endfor %}
+      </g>
+      {% for item in series %}
+        {% set ns_path = namespace(d='', started=False) %}
+        {% for i in range(n) %}
+          {% if i < item['values']|length and item['values'][i] is not none %}
+            {% set px = pad_left + (plot_w / 2 if n <= 1 else (i / (n - 1) * plot_w)) %}
+            {% set py = pad_top + plot_h - (item['values'][i] / scale.max * plot_h) %}
+            {% if not ns_path.started %}
+              {% set ns_path.d = ns_path.d ~ 'M' ~ px|round(1) ~ ' ' ~ py|round(1) %}
+              {% set ns_path.started = True %}
+            {% else %}
+              {% set ns_path.d = ns_path.d ~ ' L' ~ px|round(1) ~ ' ' ~ py|round(1) %}
+            {% endif %}
+          {% else %}
+            {% set ns_path.started = False %}
+          {% endif %}
+        {% endfor %}
+        <path class="chart-line" d="{{ ns_path.d }}" fill="none" stroke="{{ item.color }}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>
+      {% endfor %}
+      {% for i in range(n) %}
+        {% set px = pad_left + (plot_w / 2 if n <= 1 else (i / (n - 1) * plot_w)) %}
+        <rect class="chart-hit" data-index="{{ i }}" x="{{ px - (plot_w / (n if n > 1 else 1)) / 2 }}" y="{{ pad_top }}" width="{{ plot_w / (n if n > 1 else 1) }}" height="{{ plot_h }}" fill="transparent"></rect>
+        {% if i == 0 or i == n - 1 or (n <= 8) or (n > 8 and (n - 1 - i) % ((n / 6)|round(0, 'ceil')|int) == 0) %}
+          <text class="chart-axis-label" x="{{ px }}" y="{{ height - 8 }}" text-anchor="{{ 'start' if i == 0 else ('end' if i == n - 1 else 'middle') }}">{{ labels[i] }}</text>
+        {% endif %}
+      {% endfor %}
+      <g class="chart-focus" aria-hidden="true"></g>
+    </svg>
+    <div class="chart-tip" data-chart-tip role="status" aria-live="polite" hidden></div>
+  </div>
+  <script type="application/json" data-chart-data>{{ {'labels': labels, 'series': series, 'caption': caption, 'stacked': false, 'unit': 'count'}|tojson }}</script>
+  {{ chart_table(caption, labels, series) }}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro histogram_chart(chart_id, counts, mean, caption, height=200) %}
+{% if not counts %}
+<p class="muted">Пока нет данных для распределения.</p>
+{% else %}
+{% set width = 640 %}{% set height = height %}
+{% set pad_top = 24 %}{% set pad_right = 8 %}{% set pad_bottom = 28 %}{% set pad_left = 36 %}
+{% set plot_w = width - pad_left - pad_right %}
+{% set plot_h = height - pad_top - pad_bottom %}
+{% set n = counts|length %}
+{% set ns = namespace(maximum=0) %}
+{% for value in counts %}{% if value > ns.maximum %}{% set ns.maximum = value %}{% endif %}{% endfor %}
+{% set scale = ns.maximum|nice_scale %}
+{% set band = plot_w / (n if n > 0 else 1) %}
+{% set bar_w = [2, [24, band - 2]|min]|max %}
+{% set peak = [] %}
+{% set ns_peak = namespace(value=-1, index=0) %}
+{% for value in counts %}{% if value > ns_peak.value %}{% set ns_peak.value = value %}{% set ns_peak.index = loop.index0 %}{% endif %}{% endfor %}
+<div class="chart-wrap" data-chart="histogram" data-chart-id="{{ chart_id }}">
+  <div class="chart-canvas" style="height: {{ height }}px">
+    <svg class="chart-svg" viewBox="0 0 {{ width }} {{ height }}" width="100%" height="{{ height }}" preserveAspectRatio="none" tabindex="0" role="img" aria-label="{{ caption }}">
+      <title>{{ caption }}</title>
+      <g class="chart-grid">
+        {% for tick in scale.ticks %}
+        {% set ty = pad_top + plot_h - (tick / scale.max * plot_h) %}
+        <line x1="{{ pad_left }}" x2="{{ width - pad_right }}" y1="{{ ty }}" y2="{{ ty }}"></line>
+        <text x="{{ pad_left - 6 }}" y="{{ ty + 4 }}" text-anchor="end">{{ tick|format_count }}</text>
+        {% endfor %}
+      </g>
+      {% for i in range(n) %}
+        {% set cx = pad_left + band * (i + 0.5) %}
+        {% set value = counts[i] %}
+        {% set bar_h = value / scale.max * plot_h %}
+        {% set bar_y = pad_top + plot_h - bar_h %}
+        {% if value > 0 %}
+        <path class="chart-bar" data-index="{{ i }}" d="{{ column_path(cx - bar_w / 2, bar_y, bar_w, bar_h) }}" fill="var(--color-brand-blue)"></path>
+        {% endif %}
+        <rect class="chart-hit" data-index="{{ i }}" x="{{ pad_left + band * i }}" y="{{ pad_top }}" width="{{ band }}" height="{{ plot_h }}" fill="transparent"></rect>
+        {% if i == 0 or i == n - 1 or n <= 12 %}
+          <text class="chart-axis-label" x="{{ cx }}" y="{{ height - 8 }}" text-anchor="middle">{{ i }}</text>
+        {% endif %}
+      {% endfor %}
+      {% if counts[ns_peak.index] > 0 %}
+        <text class="chart-total" x="{{ pad_left + band * (ns_peak.index + 0.5) }}" y="{{ pad_top + plot_h - (counts[ns_peak.index] / scale.max * plot_h) - 6 }}" text-anchor="middle">{{ counts[ns_peak.index] }}</text>
+      {% endif %}
+      {% if mean is not none %}
+        {% set mx = pad_left + band * (mean + 0.5) %}
+        <g class="chart-mean" pointer-events="none">
+          <line x1="{{ mx }}" x2="{{ mx }}" y1="{{ pad_top - 4 }}" y2="{{ pad_top + plot_h }}"></line>
+          <text x="{{ mx }}" y="{{ pad_top - 8 }}" text-anchor="{{ 'end' if mx > width * 0.75 else ('start' if mx < width * 0.25 else 'middle') }}">среднее {{ mean|format_score }}</text>
+        </g>
+      {% endif %}
+    </svg>
+    <div class="chart-tip" data-chart-tip role="status" aria-live="polite" hidden></div>
+  </div>
+  <script type="application/json" data-chart-data>{{ {'labels': range(n)|list, 'series': [{'name': 'Работ', 'color': 'var(--color-brand-blue)', 'values': counts}], 'caption': caption, 'stacked': false, 'unit': 'histogram', 'mean': mean}|tojson }}</script>
+  <details class="chart-table">
+    <summary>Таблица данных: {{ caption }}</summary>
+    <div class="table-wrap" role="region" aria-label="Таблица: {{ caption }}" tabindex="0">
+      <table>
+        <caption>{{ caption }}</caption>
+        <thead><tr><th scope="col">Итог</th><th scope="col" class="num">Работ</th></tr></thead>
+        <tbody>
+          {% for value in counts %}
+          <tr><th scope="row">{{ loop.index0 }}</th><td class="num">{{ value }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro diverging_bars(rows, caption) %}
+{% if not rows %}
+<p class="muted">Нет данных для сравнения.</p>
+{% else %}
+{% set ns = namespace(max=1) %}
+{% for row in rows %}{% set abs = row.value if row.value >= 0 else -row.value %}{% if abs > ns.max %}{% set ns.max = abs %}{% endif %}{% endfor %}
+<figure class="dash-figure">
+  <ul class="diverging-list">
+    {% for row in rows %}
+    {% set abs = row.value if row.value >= 0 else -row.value %}
+    <li tabindex="0" aria-label="{{ row.label }}: {{ row.value|format_delta }}">
+      <span class="diverging-label" title="{{ row.label }}">{{ row.label }}</span>
+      <span class="diverging-track" aria-hidden="true">
+        <span class="diverging-zero"></span>
+        <span class="diverging-bar{% if row.value >= 0 %} is-soft{% else %} is-strict{% endif %}" style="width: {{ (abs / ns.max * 50)|round(2) }}%"></span>
+      </span>
+      <span class="diverging-value">{{ row.value|format_delta }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  <figcaption class="muted">{{ caption }} Синие — строже среднего, оранжевые — мягче.</figcaption>
+  <details class="chart-table">
+    <summary>Таблица данных: {{ caption }}</summary>
+    <div class="table-wrap" role="region" aria-label="Таблица: {{ caption }}" tabindex="0">
+      <table><caption>{{ caption }}</caption><thead><tr><th scope="col">Критерий</th><th scope="col" class="num">Отклонение</th></tr></thead>
+      <tbody>{% for row in rows %}<tr><th scope="row">{{ row.label }}</th><td class="num">{{ row.value|format_delta }}</td></tr>{% endfor %}</tbody></table>
+    </div>
+  </details>
+</figure>
+{% endif %}
+{% endmacro %}
+
+{% macro data_table(columns, rows, empty='Нет данных.', caption=None) %}
+{% if not rows %}
+<p class="muted">{{ empty }}</p>
+{% else %}
+<div class="table-wrap" role="region"{% if caption %} aria-label="{{ caption }}"{% endif %} tabindex="0">
+  <table>
+    {% if caption %}<caption>{{ caption }}</caption>{% endif %}
+    <thead>
+      <tr>
+        {% for column in columns %}
+        <th scope="col"{% if column.align == 'right' %} class="num"{% elif column.align == 'center' %} class="center"{% endif %}>{{ column.label }}</th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        {% for column in columns %}
+        <td{% if column.align == 'right' %} class="num"{% elif column.align == 'center' %} class="center"{% endif %}>{{ row[column.key] if row[column.key] is not none and row[column.key] != '' else '—' }}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endmacro %}

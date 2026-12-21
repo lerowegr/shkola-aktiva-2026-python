@@ -1,0 +1,110 @@
+{% from "staff/_ui.html.j2" import icon, avatar %}
+{#- Панель оценки: своя — кнопками и автосохранением, чужая — только чтение.
+    Параметры: card (stage, criteria, markers), review, can_edit (bool). -#}
+{% macro review_panel(card, review, can_edit) %}
+{% set stage = card.stage|default('APPLICATION') %}
+{% set mine_labels = {
+  'APPLICATION': 'Анкета назначена вам',
+  'HOMEWORK': 'Работа назначена вам',
+  'ASSESSMENT': 'Ваша оценка',
+  'INTERVIEW': 'Собеседование ваше'
+} %}
+{% set summary = review.summary|default({'total': none, 'max': 0, 'status': 'new'}) %}
+{% set scores = review.scores|default({}) %}
+{% set score_comments = review.scoreComments|default({}) %}
+{% set markers_values = review.markers|default({}) %}
+<section class="review-panel" data-review-panel data-review-id="{{ review.id }}" data-review-max="{{ summary.max }}" data-can-edit="{{ '1' if can_edit else '0' }}">
+  <div class="review-head">
+    <div class="stack stack--sm">
+      <h2 class="card-title">Оценка</h2>
+      {% if review.isMine %}
+      <p class="text-ok small row" style="gap:0.35rem">{{ icon('user-check', 'icon') }} {{ mine_labels.get(stage, 'Ваша оценка') }}</p>
+      {% else %}
+      <p class="muted small row" style="gap:0.35rem">{{ icon('eye', 'icon') }} Проверяет {{ review.reviewer.name }} — только просмотр</p>
+      {% endif %}
+      {% if review.released %}<p class="tag tag--muted">Возвращена — только чтение</p>{% endif %}
+    </div>
+    <div class="review-score" aria-live="polite">
+      <strong data-review-total>{{ summary.total if summary.total is not none else '—' }}</strong>
+      <span>из <span data-review-max>{{ summary.max }}</span></span>
+    </div>
+  </div>
+
+  <div class="review-body">
+    {% for criterion in card.criteria|default([]) %}
+    {% set allowed = criterion|allowed_scores %}
+    {% set selected = scores.get(criterion.id) %}
+    <div class="criteria-block">
+      <div class="row">
+        <h3 class="strong">{{ criterion.title }}</h3>
+        {% if criterion.badge %}<span class="tag tag--muted">{{ criterion.badge }}</span>{% endif %}
+      </div>
+      {% if criterion.description %}<p class="muted xs pre-line">{{ criterion.description }}</p>{% endif %}
+      {% if criterion.indicators %}<p class="notice notice--warn xs pre-line">{{ criterion.indicators }}</p>{% endif %}
+      {% if criterion.examples %}
+      <details class="xs">
+        <summary class="link">{{ 'Примерное наполнение ответа' if stage == 'APPLICATION' else 'Примерные вопросы' }}</summary>
+        <p class="muted xs pre-line" style="margin-top:0.4rem">{{ criterion.examples }}</p>
+      </details>
+      {% endif %}
+
+      <div role="radiogroup" aria-label="{{ criterion.title }}" class="score-buttons" data-score-group style="grid-template-columns: repeat({{ allowed|length }}, minmax(0, 1fr))">
+        {% for score in allowed %}
+        <button type="button" role="radio" class="score-btn" aria-checked="{{ 'true' if selected is not none and selected == score else 'false' }}" data-score-button data-criterion-id="{{ criterion.id }}" data-score="{{ score }}"{% if not can_edit %} disabled{% endif %}>{{ score }}</button>
+        {% endfor %}
+      </div>
+
+      {% if criterion.levels %}
+      <ul class="score-levels">
+        {% for level in criterion.levels %}
+        <li{% if selected is not none and selected == level.score %} class="is-selected"{% endif %}><b>{{ level.score }}</b><span class="pre-line">{{ level.text }}</span></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+
+      {% if stage == 'ASSESSMENT' %}
+        {% if can_edit %}
+        <textarea class="textarea" rows="2" maxlength="1000" aria-label="Почему такой балл: {{ criterion.title }}" placeholder="{{ 'Поставьте балл — потом объясните его' if selected is none else 'Почему такой балл: что сделал, что сказал' }}" data-autosave-url="/api/staff/reviews/text" data-autosave-field="value" data-autosave-body='{{ {"reviewId": review.id, "field": "score:" ~ criterion.id}|tojson }}' data-autosave-key="score-comment-{{ review.id }}-{{ criterion.id }}"{% if selected is none %} disabled{% endif %}>{{ score_comments.get(criterion.id, '') }}</textarea>
+        {% else %}
+        <p class="small pre-line{% if not score_comments.get(criterion.id) %} muted{% endif %}">{{ ('Почему: ' ~ score_comments.get(criterion.id)) if score_comments.get(criterion.id) else 'Без комментария к баллу' }}</p>
+        {% endif %}
+      {% endif %}
+    </div>
+    {% endfor %}
+
+    {% if card.markers %}
+    <div class="stack" style="border-top:1px solid var(--color-line);padding-top:1rem">
+      <p class="muted xs strong" style="text-transform:uppercase;letter-spacing:.04em">Маркеры</p>
+      {% for marker in card.markers %}
+      <div class="field">
+        <label class="field-label" for="m-{{ review.id }}-{{ marker.id }}">{{ marker.title }}</label>
+        {% if marker.example %}<p class="muted xs">{{ marker.example }}</p>{% endif %}
+        {% if can_edit %}
+        <input id="m-{{ review.id }}-{{ marker.id }}" class="input" maxlength="2000" value="{{ markers_values.get(marker.id, '') }}" placeholder="{{ 'Что заметили на заданиях' if stage == 'ASSESSMENT' else 'Что заметили в ответах' }}" data-autosave-url="/api/staff/reviews/text" data-autosave-field="value" data-autosave-body='{{ {"reviewId": review.id, "field": marker.id}|tojson }}' data-autosave-key="marker-{{ review.id }}-{{ marker.id }}">
+        {% else %}
+        <p class="small{% if not markers_values.get(marker.id) %} muted{% endif %}">{{ markers_values.get(marker.id) or '—' }}</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+      <p class="muted xs">Маркеры отсматриваются мастерами на протяжении всего этапа по общему впечатлению.</p>
+    </div>
+    {% endif %}
+
+    <div class="field" style="border-top:1px solid var(--color-line);padding-top:1rem">
+      <label class="field-label" for="c-{{ review.id }}">Комментарий</label>
+      {% if can_edit %}
+      <textarea id="c-{{ review.id }}" class="textarea" rows="4" maxlength="2000" placeholder="{{ 'Как проявил себя в группе: роль, сильные стороны, что насторожило' if stage == 'ASSESSMENT' else 'Что понравилось, что насторожило, на что посмотреть на собеседовании' }}" data-autosave-url="/api/staff/reviews/text" data-autosave-field="value" data-autosave-body='{{ {"reviewId": review.id, "field": "comment"}|tojson }}' data-autosave-key="comment-{{ review.id }}">{{ review.comment|default('') }}</textarea>
+      {% else %}
+      <p class="small pre-line{% if not review.comment %} muted{% endif %}">{{ review.comment or '—' }}</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="review-savebar" aria-live="polite">
+    <span data-save-status>{% if review.touched and review.updatedAt %}Оценка сохранена{% else %}Оценки ещё нет{% endif %}</span>
+    {% if review.touched and review.updatedAt %}
+    <span>{{ (review.updatedBy ~ ', ') if review.updatedBy else '' }}{{ review.updatedAt|msk_format('d MMM, HH:mm') }}</span>
+    {% endif %}
+  </div>
+</section>
+{% endmacro %}

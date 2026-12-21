@@ -1,0 +1,87 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Роли" %}
+{% set current_path = current_path|default('/staff/admin/roles') %}
+{% from "staff/_ui.html.j2" import icon, admin_nav, notice_slot %}
+{% block page_id %}staff-admin-roles{% endblock %}
+{% block content %}
+{% set payload = data|default({}) %}
+{% set groups = payload.groups|default([]) %}
+{% set role_list = payload.roles|default([]) %}
+{% set labels = {} %}
+{% for group in groups %}{% for permission in group.permissions %}{% set _ = labels.update({permission.key: permission.label}) %}{% endfor %}{% endfor %}
+{% macro role_form(role, form_id) %}
+<form class="editor-panel" id="{{ form_id }}" method="post" action="/api/admin/roles/save" data-action="/api/admin/roles/save" data-success="reload" data-notice-scope hidden>
+  {% if role %}<input type="hidden" name="id" value="{{ role.id }}">{% endif %}
+  <h2 class="card-title card-title--sm">{{ 'Новая роль' if not role else 'Роль: ' ~ role.name }}</h2>
+  <div class="form-grid form-grid--3">
+    <label class="field"><span class="field-label">Название</span><input class="input" name="name" value="{{ role.name if role else '' }}" required maxlength="80"></label>
+    <label class="field"><span class="field-label">Описание — необязательно</span><input class="input" name="description" value="{{ role.description|default('') if role else '' }}"></label>
+    <label class="field"><span class="field-label">Цвет</span><input class="input" style="height:2.75rem;padding:0.25rem" type="color" name="color" value="{{ role.color|default('#1c63ff') if role else '#1c63ff' }}"></label>
+  </div>
+  <div class="permission-grid">
+    {% for group in groups %}
+    <fieldset class="subcard stack stack--sm">
+      <legend>{{ group.label }}</legend>
+      {% for permission in group.permissions %}
+      <label class="check">
+        <input type="checkbox" name="permissions" value="{{ permission.key }}" class="check-input"{% if role and permission.key in role.permissions %} checked{% endif %}>
+        <span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span>
+        <span class="check-label"><span class="strong xs" style="display:block">{{ permission.label }}</span><span class="muted xs">{{ permission.description }}</span></span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    {% endfor %}
+  </div>
+  <div data-notice></div>
+  <div class="row" style="max-width:24rem">
+    <button type="button" class="btn btn--ghost" data-reveal-close="#{{ form_id }}">Отмена</button>
+    <button type="submit" class="btn btn--primary">Сохранить</button>
+  </div>
+</form>
+{% endmacro %}
+<div class="page">
+  {{ admin_nav(nav|default(none), current_path) }}
+  <div class="page-head-row">
+    <div class="page-head">
+      <h1 class="font-display">Роли</h1>
+      <p class="page-lead">Роль — набор прав. Настроить можно только роль, все права которой есть у вас самих.</p>
+    </div>
+    <button type="button" class="btn btn--primary btn--inline" data-reveal-target="#role-form-new" aria-expanded="false">{{ icon('plus', 'icon') }} Новая роль</button>
+  </div>
+  <div data-notice></div>
+
+  {% set role = none %}
+  {{ role_form(none, 'role-form-new') }}
+
+  <div class="grid-2">
+    {% for role in role_list %}
+    <article class="card">
+      <div class="row" style="align-items:flex-start">
+        <span class="avatar" style="width:0.75rem;height:0.75rem;background:{{ role.color or '#5c5c5c' }};margin-top:0.35rem" aria-hidden="true"></span>
+        <div class="min-w-0" style="flex:1">
+          <h2 class="strong">{{ role.name }}</h2>
+          {% if role.description %}<p class="muted small">{{ role.description }}</p>{% endif %}
+          <p class="muted xs">Людей: {{ role.people }}{% if role.isSystem %} · системная{% endif %}</p>
+        </div>
+      </div>
+      <div class="row" style="gap:0.25rem">
+        {% for key in role.permissions %}<span class="tag tag--muted">{{ labels.get(key, key) }}</span>{% else %}<span class="muted xs">Прав нет</span>{% endfor %}
+      </div>
+      <div class="row" style="margin-top:auto">
+        {% if role.grantable %}
+        <button type="button" class="btn btn--ghost btn--sm" data-reveal-target="#role-form-{{ role.id }}" aria-expanded="false">Изменить</button>
+        {% else %}
+        <span class="muted xs">Сильнее ваших прав</span>
+        {% endif %}
+        {% if role.grantable and not role.isSystem and role.people == 0 %}
+        <button type="button" class="icon-btn is-danger" style="margin-left:auto" aria-label="Удалить роль" data-post-url="/api/admin/roles/delete" data-post-body='{{ {"id": role.id}|tojson }}' data-post-confirm="Удалить роль «{{ role.name }}»?">{{ icon('trash', 'icon') }}</button>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% for role in role_list %}
+    {{ role_form(role, 'role-form-' ~ role.id) }}
+  {% endfor %}
+</div>
+{% endblock %}

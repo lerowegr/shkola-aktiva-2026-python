@@ -1,0 +1,162 @@
+{#- Общие Jinja-макросы тикета 29: иконки, аватары, уведомления,
+    фильтры и мелкие элементы. Без Tailwind-сборки, стили — в staff.css. -#}
+
+{% macro icon(name, cls='') %}
+{%- set paths = {
+  'user-check': 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M16 11l2 2 4-4',
+  'file-text': 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8',
+  'message-square': 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  'clipboard-check': 'M9 2h6a1 1 0 0 1 1 1v2H8V3a1 1 0 0 1 1-1zM8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M9 14l2 2 4-4',
+  'users': 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+  'mic': 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8',
+  'gavel': 'm14 13-7.5 7.5a2.12 2.12 0 0 1-3-3L11 10M16 16l6-6M8 8l6-6M9 7l8 8M21 11l-8-8',
+  'chart': 'M3 3v18h18M7 16v-5M12 16V8M17 16v-8',
+  'settings': 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
+  'lock': 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM7 11V7a5 5 0 0 1 10 0v4',
+  'bell': 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0',
+  'logout': 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+  'search': 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35',
+  'plus': 'M12 5v14M5 12h14',
+  'pencil': 'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z',
+  'trash': 'M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6',
+  'arrow-left': 'M19 12H5M12 19l-7-7 7-7',
+  'arrow-right': 'M5 12h14M12 5l7 7-7 7',
+  'arrow-up': 'M12 19V5M5 12l7-7 7 7',
+  'arrow-down': 'M12 5v14M19 12l-7 7-7-7',
+  'chevron-right': 'M9 18l6-6-6-6',
+  'chevron-left': 'M15 18l-6-6 6-6',
+  'chevron-down': 'M6 9l6 6 6-6',
+  'check': 'M20 6L9 17l-5-5',
+  'x': 'M18 6L6 18M6 6l12 12',
+  'calendar': 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+  'clock': 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
+  'map-pin': 'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0zM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  'send': 'M22 2L11 13M22 2l-7 20-4-9-9-4z',
+  'mail': 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM22 6l-10 7L2 6',
+  'key': 'M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4',
+  'shield': 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
+  'user': 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  'refresh': 'M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15',
+  'download': 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
+  'external': 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3',
+  'alert': 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01',
+  'copy': 'M9 9h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2zM5 15H4a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1',
+  'megaphone': 'M3 11l18-5v12L3 14v-3zM11.6 16.8a3 3 0 1 1-5.8-1.6',
+  'sparkles': 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z',
+  'book': 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5',
+  'globe': 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z',
+  'image': 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM21 15l-5-5L5 21',
+  'eye': 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  'inbox': 'M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z'
+} %}
+<svg class="icon {{ cls }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+  <path d="{{ paths.get(name, paths['sparkles']) }}"></path>
+</svg>
+{%- endmacro %}
+
+{% macro mark(cls='') %}
+<span class="mark {{ cls }}" aria-hidden="true"><span>ША</span></span>
+{% endmacro %}
+
+{% macro avatar(seed, text, src=None) %}
+<span class="avatar avatar-tone-{{ seed|default('?')|avatar_tone }}" aria-hidden="true">
+  {% if src %}<img src="{{ src }}" alt="" loading="lazy">{% else %}{{ (text or seed or '?')|initials_of }}{% endif %}
+</span>
+{% endmacro %}
+
+{% macro notice(message=None, ok=None, target=None) %}
+{% if message %}
+<p class="notice{% if ok %} notice--ok{% else %} notice--error{% endif %}" role="status" aria-live="polite"{% if target %} data-notice-target="{{ target }}"{% endif %}>{{ message }}</p>
+{% endif %}
+{% endmacro %}
+
+{% macro notice_slot(id='') %}
+<p class="notice" role="status" aria-live="polite" data-notice{% if id %} data-notice-id="{{ id }}"{% endif %} hidden></p>
+{% endmacro %}
+
+{% macro button(label, variant='primary', type='button', href=None, icon_name=None, attrs='', class='') %}
+{% if href %}
+<a href="{{ href }}" class="btn btn--{{ variant }} {{ class }}" {{ attrs|safe }}>
+  {% if icon_name %}{{ icon(icon_name, 'icon') }}{% endif %}<span>{{ label }}</span>
+</a>
+{% else %}
+<button type="{{ type }}" class="btn btn--{{ variant }} {{ class }}" {{ attrs|safe }}>
+  {% if icon_name %}{{ icon(icon_name, 'icon') }}{% endif %}<span>{{ label }}</span>
+</button>
+{% endif %}
+{% endmacro %}
+
+{% macro status_pill(status) %}
+{% set labels = {'new': 'Не проверена', 'progress': 'В работе', 'done': 'Проверена'} %}
+<span class="pill pill--status pill--{{ status|default('new') }}"><span class="pill-dot" aria-hidden="true"></span>{{ labels.get(status|default('new'), status) }}</span>
+{% endmacro %}
+
+{% macro faculty_filter(selected='', counts=None, id='faculty') %}
+<label class="field field--inline" for="{{ id }}">
+  <span class="sr-only">Факультет</span>
+  <select id="{{ id }}" name="faculty" class="select" data-query-param="faculty" aria-label="Факультет">
+    {% for value, label in FACULTY_OPTIONS %}
+      {% set count = counts.get(value) if counts and counts.get(value) is not none else none %}
+      <option value="{{ value }}"{% if selected == value %} selected{% endif %}>{{ label }}{% if count is not none %} · {{ count }}{% endif %}</option>
+    {% endfor %}
+  </select>
+</label>
+{% endmacro %}
+
+{% macro admin_nav(nav, current_path='/staff/admin') %}
+{% set items = nav|admin_sections %}
+<div class="admin-nav">
+  <a href="/staff/admin" class="back-link">{{ icon('arrow-left', 'icon') }} Все разделы админки</a>
+  <nav class="admin-nav-tabs" aria-label="Разделы админки">
+    {% for item in items %}
+      <a href="{{ item.to }}" class="admin-nav-tab{% if current_path == item.to %} is-active{% endif %}"{% if current_path == item.to %} aria-current="page"{% endif %}>{{ item.label }}</a>
+    {% endfor %}
+  </nav>
+</div>
+{% endmacro %}
+
+{% macro field(label, name, value='', type='text', hint=None, attrs='', required=False, id=None) %}
+{% set fid = id or ('f-' ~ name|replace('.', '-')|replace('[', '-')|replace(']', '')|replace(' ', '-')) %}
+<label class="field" for="{{ fid }}">
+  <span class="field-label">{{ label }}</span>
+  <input id="{{ fid }}" name="{{ name }}" type="{{ type }}" value="{{ value if value is not none else '' }}" class="input"{% if required %} required{% endif %} {{ attrs|safe }}>
+  {% if hint %}<span class="field-hint">{{ hint }}</span>{% endif %}
+</label>
+{% endmacro %}
+
+{% macro textarea(label, name, value='', rows=3, max=None, hint=None, attrs='', id=None) %}
+{% set fid = id or ('t-' ~ name|replace('.', '-')|replace('[', '-')|replace(']', '')|replace(' ', '-')) %}
+<label class="field" for="{{ fid }}">
+  <span class="field-label">{{ label }}</span>
+  <textarea id="{{ fid }}" name="{{ name }}" rows="{{ rows }}" class="textarea"{% if max %} maxlength="{{ max }}" data-counter="{{ fid }}"{% endif %} {{ attrs|safe }}>{{ value if value is not none else '' }}</textarea>
+  {% if hint or max %}<span class="field-hint">{{ hint or '' }}{% if max %} <span class="counter" data-counter-for="{{ fid }}"></span>{% endif %}</span>{% endif %}
+</label>
+{% endmacro %}
+
+{% macro checkbox(label, name, value='1', checked=False, attrs='') %}
+<label class="check">
+  <input type="checkbox" name="{{ name }}" value="{{ value }}" class="check-input"{% if checked %} checked{% endif %} {{ attrs|safe }}>
+  <span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span>
+  <span class="check-label">{{ label }}</span>
+</label>
+{% endmacro %}
+
+{% macro rich_help(text) %}
+<div class="rich-help">
+  {% for line in (text or '').split('\n') %}
+    {% if line.strip() %}
+      {% if line.startswith('# ') %}<h4 class="rich-help-heading">{{ line[2:] }}</h4>
+      {% elif line.startswith('- ') or line.startswith('• ') %}<p class="rich-help-bullet">• {{ line[2:] }}</p>
+      {% elif line.startswith('[') and line.endswith(']') %}<p class="rich-help-label">{{ line }}</p>
+      {% else %}<p>{{ line }}</p>{% endif %}
+    {% endif %}
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro pagination_nav(prev=None, next=None, go='') %}
+<div class="pager-actions">
+  <button type="button" class="btn btn--ghost btn--sm" data-navigate="{{ go }}{{ prev }}"{% if not prev %} disabled{% endif %}>{{ icon('chevron-left', 'icon') }} Предыдущая</button>
+  <button type="button" class="btn btn--ghost btn--sm" data-navigate="{{ go }}{{ next }}"{% if not next %} disabled{% endif %}>Следующая {{ icon('chevron-right', 'icon') }}</button>
+</div>
+{% endmacro %}

@@ -1,0 +1,99 @@
+{#- Собственный каркас тикета 29. Не наследует base.html.j2 тикета 27:
+    интегратор может подключить его как есть или заменить блоки на общий
+    каркас. Все стили/JS изолированы в staff.css / staff.js / islands. -#}
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#252525">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% if page_title is defined and page_title %}{{ page_title }} — {% endif %}Школа Актива</title>
+  {% if vite_staff_css is defined and vite_staff_css %}
+    <link rel="stylesheet" href="{{ vite_staff_css }}">
+  {% else %}
+    <link rel="stylesheet" href="{{ staff_asset('staff.css') }}">
+  {% endif %}
+  {% block head_extra %}{% endblock %}
+</head>
+<body class="staff-body{% if body_class is defined and body_class %} {{ body_class }}{% endif %}" data-page="{% block page_id %}staff{% endblock %}">
+{% from "staff/_ui.html.j2" import icon, mark, avatar %}
+{% set current_path = current_path|default('/staff') %}
+{% set tabs = nav|default(none)|nav_tabs(current_path) %}
+<a class="skip-link" href="#staff-main">Перейти к содержимому</a>
+<header class="staff-header">
+  <div class="staff-header-bar">
+    <a href="/" class="staff-brand" aria-label="Школа Актива — на сайт">
+      {{ mark('size-8') }}
+      <span class="staff-brand-text">Школа Актива</span>
+    </a>
+    {% if user %}
+    <div class="staff-header-user">
+      <a href="/cabinet/settings" class="staff-bell" aria-label="Уведомления{% if notifications_unread is defined and notifications_unread %}: {{ notifications_unread }} новых{% endif %}">
+        {{ icon('bell', 'icon') }}
+        {% if notifications_unread is defined and notifications_unread %}
+          <span class="staff-bell-badge" aria-hidden="true">{{ notifications_unread if notifications_unread < 10 else '9+' }}</span>
+        {% endif %}
+      </a>
+      <a href="/staff/me" class="staff-me-link" aria-label="Мой кабинет">
+        <span class="staff-me-text">
+          <span class="staff-me-name">{{ user.name|default(user.firstName|default('Организатор')) }}</span>
+          <span class="staff-me-role">Организатор · мой кабинет</span>
+        </span>
+        {{ avatar(user.id|default(user.name|default('me')), user.name|default('')|initials_of, user.avatar|default(none)) }}
+      </a>
+      <button type="button" class="staff-logout" data-logout aria-label="Выйти из аккаунта" title="Выйти из аккаунта">
+        {{ icon('logout', 'icon') }}
+      </button>
+    </div>
+    {% endif %}
+  </div>
+  {% if tabs %}
+  <nav class="staff-tabs" aria-label="Разделы кабинета" data-tabs-scroll>
+    <div class="staff-tabs-inner">
+      {% for tab in tabs %}
+        {% if tab.locked %}
+        <span class="staff-tab is-locked" title="Откроется на следующем этапе" aria-disabled="true">
+          {{ icon(tab.icon, 'icon') }}
+          <span>{{ tab.label }}</span>
+          {{ icon('lock', 'icon icon-sm') }}
+          <span class="sr-only">— откроется позже</span>
+        </span>
+        {% else %}
+        <a href="{{ tab.to }}" class="staff-tab{% if tab.active %} is-active{% endif %}"{% if tab.active %} aria-current="page"{% endif %}>
+          {{ icon(tab.icon, 'icon') }}
+          <span>{{ tab.label }}</span>
+          {% if tab.badge > 0 %}<span class="staff-tab-badge">{{ tab.badge }}</span>{% endif %}
+        </a>
+        {% endif %}
+      {% endfor %}
+    </div>
+  </nav>
+  {% endif %}
+</header>
+
+<main id="staff-main" class="staff-main{% block main_class %}{% endblock %}">
+  {% block content %}{% endblock %}
+</main>
+
+<div id="staff-toast" class="staff-toast" role="status" aria-live="polite" hidden></div>
+
+<dialog id="staff-confirm" class="staff-dialog" aria-labelledby="staff-confirm-title">
+  <form method="dialog" class="staff-dialog-card">
+    <h2 id="staff-confirm-title" class="staff-dialog-title">Подтвердите действие</h2>
+    <p data-confirm-text class="staff-dialog-text"></p>
+    <div class="staff-dialog-actions">
+      <button type="submit" value="cancel" class="btn btn--ghost">Отмена</button>
+      <button type="button" value="confirm" class="btn btn--danger" data-confirm-yes>Подтвердить</button>
+    </div>
+  </form>
+</dialog>
+
+{% if vite_staff_js is defined and vite_staff_js %}
+  <script type="module" src="{{ vite_staff_js }}"></script>
+{% else %}
+  <script type="module" src="{{ staff_asset('staff.js') }}"></script>
+{% endif %}
+{% block scripts %}{% endblock %}
+</body>
+</html>

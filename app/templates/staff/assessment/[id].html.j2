@@ -1,0 +1,164 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Подгруппа ЦО" %}
+{% set current_path = current_path|default('/staff/assessment') %}
+{% from "staff/_ui.html.j2" import icon, notice_slot %}
+{% from "staff/_review_panel.html.j2" import review_panel %}
+{% block page_id %}staff-assessment-group{% endblock %}
+{% block content %}
+{% set response = data|default({}) %}
+{% set sheet = response.sheet|default(sheet|default({})) %}
+{% set is_expert = response.isExpert|default(false) %}
+{% set manage = response.manage|default(false) %}
+{% set me = response.me|default(user.id|default('') if user else '') %}
+{% set members = sheet.members|default([]) %}
+{% set notes = sheet.notes|default({'columns': [], 'tasks': [], 'taskNotes': [], 'groupNotes': []}) %}
+{% set selected_id = selected|default(member_query|default(members[0].applicationId if members else '')) %}
+{% set selected_member = namespace(item=members[0] if members else none) %}
+{% for member in members %}{% if member.applicationId == selected_id %}{% set selected_member.item = member %}{% endif %}{% endfor %}
+
+{% set note_map = {} %}
+{% for row in notes.groupNotes|default([]) %}{% set _ = note_map.update({'g:' ~ row.authorId: row.text}) %}{% endfor %}
+{% for row in notes.taskNotes|default([]) %}{% set _ = note_map.update({'t:' ~ row.taskId ~ ':' ~ row.applicationId ~ ':' ~ row.authorId: row.text}) %}{% endfor %}
+
+{% set columns = [] %}
+{% for column in notes.columns|default([]) %}
+  {% set has_note = namespace(v=false) %}
+  {% for row in notes.groupNotes|default([]) %}{% if row.authorId == column.id and row.text %}{% set has_note.v = true %}{% endif %}{% endfor %}
+  {% for row in notes.taskNotes|default([]) %}{% if row.authorId == column.id and row.text %}{% set has_note.v = true %}{% endif %}{% endfor %}
+  {% if column.expert or has_note.v %}{% set _ = columns.append(column) %}{% endif %}
+{% endfor %}
+{% if is_expert and me and not columns|selectattr('id', 'equalto', me)|list %}
+  {% set _ = columns.append({'id': me, 'name': 'Вы', 'isMine': true, 'expert': true}) %}
+{% endif %}
+{% set grid_class = 'note-grid--3' if columns|length >= 3 else ('note-grid--2' if columns|length == 2 else '') %}
+{% macro column_label(column) %}{{ column.name }}{% if column.isMine and column.name != 'Вы' %} (вы){% endif %}{% endmacro %}
+
+<div class="page" data-poll-notes="{{ sheet.id|default(group_id|default('')) }}">
+  <a class="back-link" href="/staff/assessment">{{ icon('arrow-left', 'icon') }} Центр оценки</a>
+  {% if error is defined and error %}
+  <p class="card small">{{ error.message|default(error) or 'Подгруппа недоступна.' }}</p>
+  {% endif %}
+
+  {% if sheet %}
+  <div class="stack stack--sm">
+    {% if sheet.session %}<p class="muted small">{{ sheet.session.title }}</p>{% endif %}
+    <h1 class="font-display">{{ sheet.title }}</h1>
+    <div class="muted small row" style="gap:0.4rem 1rem">
+      {% if sheet.building or sheet.room %}<span class="row" style="gap:0.3rem">{{ icon('map-pin', 'icon') }}{{ (sheet.building, sheet.room)|place_line }}</span>{% endif %}
+      {% if sheet.startsAt %}<span class="row" style="gap:0.3rem">{{ icon('calendar', 'icon') }}{{ sheet.startsAt|msk_day }}, {{ sheet.startsAt|msk_time }} МСК</span>{% endif %}
+      <span>Эксперты: {{ sheet.experts|map(attribute='name')|join(', ') if sheet.experts else 'не назначены' }}</span>
+    </div>
+    {% set done = namespace(n=0) %}
+    {% for member in members %}
+      {% set mine = namespace(review=none) %}
+      {% for review in member.reviews|default([]) %}{% if review.isMine and not review.released %}{% set mine.review = review %}{% endif %}{% endfor %}
+      {% if mine.review and mine.review.summary and mine.review.summary.status == 'done' %}{% set done.n = done.n + 1 %}{% endif %}
+    {% endfor %}
+    {% if is_expert %}
+    <p class="small">Вы оценили полностью: <b>{{ done.n }} из {{ members|length }}</b></p>
+    {% else %}
+    <p class="muted small">Вы не эксперт этой подгруппы — оценки и комментарии только для просмотра.</p>
+    {% endif %}
+  </div>
+
+  <section class="card" data-notice-scope>
+    <div class="stack stack--sm">
+      <h2 class="card-title">Фон подгруппы</h2>
+      <p class="muted small">Как проходит ЦО в подгруппе в целом: атмосфера, кто тянет, что пошло не по плану. Видят эксперты подгруппы и организаторы.</p>
+    </div>
+    <div class="note-grid {{ grid_class }}">
+      {% for column in columns %}
+      {% set key = 'g:' ~ column.id %}
+      <div class="note-cell{% if column.isMine and is_expert %} is-mine{% endif %}" data-note-cell="{{ key }}">
+        <p class="note-meta"><span class="strong">{{ column_label(column) }}</span>{% if not column.isMine %}<span class="typing" hidden data-typing>пишет…</span>{% endif %}</p>
+        {% if column.isMine and is_expert %}
+        <textarea rows="4" maxlength="4000" placeholder="Как идёт ЦО в подгруппе…" aria-label="Ваш фоновый комментарий подгруппы" data-note-input data-autosave-url="/api/staff/assessment/group-note" data-autosave-field="text" data-autosave-body='{{ {"groupId": sheet.id}|tojson }}' data-autosave-key="group-note-{{ sheet.id }}" data-autosave-feedback="group-note-error">{{ note_map.get(key, '') }}</textarea>
+        <p id="group-note-error" class="text-danger xs" data-note-error></p>
+        {% else %}
+        <p class="small pre-line{% if not note_map.get(key) %} muted{% endif %}" data-note-value>{{ note_map.get(key) or 'Пока пусто' }}</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% if not members %}
+  <p class="card muted small">В подгруппе пока нет кандидатов.</p>
+  {% else %}
+  <div class="split" style="grid-template-columns:minmax(0,1fr);gap:1.5rem">
+    <nav aria-label="Кандидаты подгруппы" class="candidate-nav">
+      <ul class="tablist" style="flex-wrap:wrap">
+        {% for member in members %}
+        {% set mine = namespace(review=none) %}
+        {% for review in member.reviews|default([]) %}{% if review.isMine and not review.released %}{% set mine.review = review %}{% endif %}{% endfor %}
+        <li>
+          <a class="tab" href="?m={{ member.applicationId }}"{% if member.applicationId == selected_id %} aria-current="true" aria-selected="true"{% endif %}>
+            <span class="muted xs">{{ loop.index }}</span>
+            <span>{{ member.name }}</span>
+            {% if mine.review and mine.review.summary and mine.review.summary.status == 'done' %}{{ icon('check', 'icon icon-sm') }}<span class="sr-only">оценён</span>{% endif %}
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+    </nav>
+
+    {% for member in members %}
+    <section class="stack"{% if member.applicationId != selected_id %} hidden{% endif %} data-tab-panel data-member-panel="{{ member.applicationId }}" id="co-sheet">
+      <div class="row row--between">
+        <h2 class="font-display" style="font-size:1.5rem">{{ member.name }}</h2>
+        <a class="link" href="/staff/applications/{{ member.applicationId }}">Анкета</a>
+      </div>
+      {% set mine = namespace(review=none) %}
+      {% for review in member.reviews|default([]) %}{% if review.isMine and not review.released %}{% set mine.review = review %}{% endif %}{% endfor %}
+      {% if mine.review %}
+        {{ review_panel({'stage': 'ASSESSMENT', 'criteria': sheet.criteria|default([]), 'markers': sheet.markers|default([])}, mine.review, is_expert) }}
+      {% elif is_expert %}
+        <p class="card muted small">Вашей оценки у этого кандидата нет — обновите страницу или попросите распределяющего проверить подгруппу.</p>
+      {% endif %}
+      {% set other_reviews = [] %}
+      {% for review in member.reviews|default([]) %}{% if not review.isMine %}{% set _ = other_reviews.append(review) %}{% endif %}{% endfor %}
+      {% if other_reviews %}
+      <details class="stack"{% if not is_expert %} open{% endif %}>
+        <summary class="small strong" style="cursor:pointer">Оценки других экспертов: {{ other_reviews|length }}</summary>
+        <div class="stack">
+          {% for review in other_reviews %}
+            {{ review_panel({'stage': 'ASSESSMENT', 'criteria': sheet.criteria|default([]), 'markers': sheet.markers|default([])}, review, false) }}
+          {% endfor %}
+        </div>
+      </details>
+      {% endif %}
+    </section>
+    {% endfor %}
+
+    {% if notes.tasks %}
+    <section class="card">
+      <div class="stack stack--sm">
+        <h2 class="card-title">Задания: {{ selected_member.item.name|default('') }}</h2>
+        <p class="muted small">Под каждым заданием — колонка каждого эксперта. Чужой текст появляется сразу. Кандидат этого не видит.</p>
+      </div>
+      {% for task in notes.tasks %}
+      <div class="stack stack--sm">
+        <h3 class="small strong">{{ task.title }}</h3>
+        <div class="note-grid {{ grid_class }}">
+          {% for column in columns %}
+          {% set key = 't:' ~ task.id ~ ':' ~ selected_member.item.applicationId ~ ':' ~ column.id %}
+          <div class="note-cell{% if column.isMine and is_expert %} is-mine{% endif %}" data-note-cell="{{ key }}">
+            <p class="note-meta"><span class="strong">{{ column_label(column) }}</span>{% if not column.isMine %}<span class="typing" hidden data-typing>пишет…</span>{% endif %}</p>
+            {% if column.isMine and is_expert %}
+            <textarea rows="2" maxlength="2000" placeholder="Что делал, какую роль взял, что сказал…" aria-label="Ваш комментарий: {{ task.title }}" data-note-input data-autosave-url="/api/staff/assessment/task-note" data-autosave-field="text" data-autosave-body='{{ {"applicationId": selected_member.item.applicationId, "taskId": task.id}|tojson }}' data-autosave-key="task-note-{{ task.id }}-{{ selected_member.item.applicationId }}" data-autosave-feedback="task-note-error-{{ loop.index0 }}">{{ note_map.get(key, '') }}</textarea>
+            <p id="task-note-error-{{ loop.index0 }}" class="text-danger xs" data-note-error></p>
+            {% else %}
+            <p class="small pre-line{% if not note_map.get(key) %} muted{% endif %}" data-note-value>{{ note_map.get(key) or 'Пока пусто' }}</p>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </section>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

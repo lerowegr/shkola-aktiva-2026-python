@@ -1,53 +1,107 @@
-import { TZDate, tz } from "@date-fns/tz";
-import { format, isToday } from "date-fns";
-import { ru } from "date-fns/locale";
-
 /**
- * Всё время в интерфейсе — по Москве. Слоты, дедлайны и даты этапов
- * назначаются по Москве, и показывать их надо так же, где бы ни был браузер:
- * иначе кандидат из Екатеринбурга придёт на два часа раньше.
- *
- * Вторая причина — сервер стоит за рубежом. Без явного пояса страница,
- * нарисованная на сервере, показала бы UTC, а браузер — местное время.
+ * Московское время в браузере (порт app/utils/moscow.ts без date-fns).
+ * Все сроки и слоты показываются по Москве, где бы ни был браузер.
  */
-const TZ = "Europe/Moscow";
-const inMoscow = tz(TZ);
+export const MSK_TIME_ZONE = "Europe/Moscow";
+
+const MONTHS = [
+  "января", "февраля", "марта", "апреля", "мая", "июня",
+  "июля", "августа", "сентября", "октября", "ноября", "декабря",
+];
+const MONTHS_SHORT = ["янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."];
+const WEEKDAYS = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
+const WEEKDAYS_SHORT = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+
+function parts(value: Date | string): Record<string, string> {
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return {};
+  const formatter = new Intl.DateTimeFormat("en-GB", {
+    timeZone: MSK_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    weekday: "short",
+    hour12: false,
+  });
+  const map: Record<string, string> = {};
+  for (const part of formatter.formatToParts(date)) map[part.type] = part.value;
+  const weekdayIndex = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(map.weekday);
+  return {
+    yyyy: map.year,
+    MM: map.month,
+    dd: map.day,
+    HH: map.hour === "24" ? "00" : map.hour,
+    mm: map.minute,
+    ss: map.second,
+    weekday: String(weekdayIndex),
+  };
+}
 
 export function mskTime(value: Date | string): string {
-  return new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: TZ }).format(new Date(value));
+  const p = parts(value);
+  return p.HH ? `${p.HH}:${p.mm}` : "";
 }
 
 export function mskDay(value: Date | string): string {
-  return new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long", timeZone: TZ }).format(new Date(value));
+  const p = parts(value);
+  if (!p.dd) return "";
+  return `${WEEKDAYS[Number(p.weekday)]}, ${Number(p.dd)} ${MONTHS[Number(p.MM) - 1]}`;
 }
 
 export function mskDate(value: Date | string): string {
-  return new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: TZ }).format(new Date(value));
+  const p = parts(value);
+  if (!p.dd) return "";
+  return `${Number(p.dd)} ${MONTHS[Number(p.MM) - 1]}`;
 }
 
-/** Ключ дня по Москве — чтобы группировать слоты по дням. */
+/** Ключ дня по Москве — YYYY-MM-DD. */
 export function mskDayKey(value: Date | string): string {
-  return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: TZ }).format(new Date(value));
+  const p = parts(value);
+  return p.dd ? `${p.yyyy}-${p.MM}-${p.dd}` : "";
 }
 
-/** Шаблон date-fns («d MMMM, HH:mm»), но всегда по Москве. */
+/** Шаблон в духе date-fns («d MMMM, HH:mm»), но всегда по Москве. */
 export function mskFormat(value: Date | string, pattern: string): string {
-  return format(new Date(value), pattern, { locale: ru, in: inMoscow });
+  const p = parts(value);
+  if (!p.dd) return "";
+  const month = Number(p.MM);
+  const day = Number(p.dd);
+  const weekday = Number(p.weekday);
+  const tokens: Record<string, string> = {
+    yyyy: p.yyyy,
+    yy: p.yyyy.slice(-2),
+    MMMM: MONTHS[month - 1]!,
+    MMM: MONTHS_SHORT[month - 1]!,
+    MM: p.MM,
+    M: String(month),
+    EEEE: WEEKDAYS[weekday]!,
+    EEE: WEEKDAYS_SHORT[weekday]!,
+    dd: p.dd,
+    d: String(day),
+    HH: p.HH,
+    mm: p.mm,
+    ss: p.ss,
+  };
+  return pattern.replace(/'([^']*)'/g, "$1").replace(/yyyy|yy|MMMM|MMM|MM|M|EEEE|EEE|dd|d|HH|mm|ss/g, (token) => tokens[token] ?? token);
 }
 
-export function mskIsToday(value: Date | string): boolean {
-  return isToday(new Date(value), { in: inMoscow });
+export function mskIsToday(value: Date | string, now: Date = new Date()): boolean {
+  return mskDayKey(value) === mskDayKey(now);
 }
 
-/** Значение для <input type="datetime-local">: поле без пояса, заполняем московским временем. */
+/** Значение для <input type="datetime-local">: московное стенное время. */
 export function mskInputValue(value: string | null): string {
-  return value ? mskFormat(value, "yyyy-MM-dd'T'HH:mm") : "";
+  if (!value) return "";
+  return mskFormat(value, "yyyy-MM-dd'T'HH:mm");
 }
 
-/** Обратно: «2026-10-15T23:59» из поля — это 23:59 по Москве. */
+/** «2026-10-15T23:59» из поля — это 23:59 по Москве; вернуть ISO UTC. */
 export function mskFromInput(value: string): string | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
   if (!match) return null;
   const [, year, month, day, hour, minute] = match.map(Number) as [number, number, number, number, number, number];
-  return new Date(new TZDate(year, month - 1, day, hour, minute, TZ).getTime()).toISOString();
+  return new Date(Date.UTC(year, month - 1, day, hour - 3, minute)).toISOString();
 }

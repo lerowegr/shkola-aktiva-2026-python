@@ -1,0 +1,298 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Люди" %}
+{% set current_path = current_path|default('/staff/admin/people') %}
+{% from "staff/_ui.html.j2" import icon, avatar, admin_nav, notice_slot %}
+{% block page_id %}staff-admin-people{% endblock %}
+{% block scripts %}
+<script type="module">
+  (function () {
+    const postJson = (url, body) => fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) }).then((r) => r.json()).catch(() => ({ ok: false, message: "Нет связи с сайтом. Обновите страницу и проверьте результат." }));
+
+    // Создание приглашения: показываем личную ссылку, не теряя её при перезагрузке.
+    const inviteForm = document.querySelector("[data-invite-form]");
+    if (inviteForm) {
+      inviteForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (inviteForm.dataset.pending === "1") return;
+        const form = new FormData(inviteForm);
+        const body = {
+          firstName: form.get("firstName") || "",
+          lastName: form.get("lastName") || undefined,
+          email: form.get("email") || "",
+          telegram: form.get("telegram") || undefined,
+          roleId: form.get("roleId") || "",
+        };
+        const notice = inviteForm.querySelector("[data-notice]");
+        if (!body.firstName || !body.email || !body.roleId) {
+          notice.hidden = false; notice.className = "notice notice--error"; notice.textContent = "Заполните имя, почту и роль.";
+          return;
+        }
+        inviteForm.dataset.pending = "1";
+        const button = inviteForm.querySelector('[type="submit"]');
+        if (button) { button.classList.add("is-busy"); button.disabled = true; }
+        const result = await postJson("/api/staff/invites", body);
+        inviteForm.dataset.pending = "0";
+        if (button) { button.classList.remove("is-busy"); button.disabled = false; }
+        notice.hidden = false; notice.className = `notice ${result.ok ? "notice--ok" : "notice--error"}`; notice.textContent = result.message || (result.ok ? "Приглашение создано." : "Не получилось создать приглашение.");
+        if (result.ok && result.link) {
+          const box = document.querySelector("[data-invite-link]");
+          box.hidden = false;
+          box.querySelector("code").textContent = result.link;
+          box.querySelector("[data-copy]").dataset.copy = result.link;
+          inviteForm.reset();
+          const select = inviteForm.querySelector("select[name=roleId]");
+          if (select && select.options.length) select.selectedIndex = 0;
+        }
+      });
+    }
+
+    document.addEventListener("click", async (event) => {
+      const inviteBtn = event.target.closest("[data-people-invite]");
+      if (inviteBtn) {
+        if (inviteBtn.dataset.pending === "1") return;
+        inviteBtn.dataset.pending = "1";
+        const result = await postJson("/api/admin/people/invite", { userId: inviteBtn.dataset.peopleInvite, id: inviteBtn.dataset.peopleInvite });
+        inviteBtn.dataset.pending = "0";
+        const box = inviteBtn.closest("[data-person]")?.querySelector("[data-person-link]");
+        const link = result.link || (result.token ? `${location.origin}/invite/${result.token}` : null);
+        if (result.ok && link && box) {
+          box.hidden = false;
+          box.querySelector("code").textContent = link;
+          box.querySelector("[data-copy]").dataset.copy = link;
+        } else {
+          const notice = inviteBtn.closest("[data-person]")?.querySelector("[data-person-notice]");
+          if (notice) { notice.hidden = false; notice.className = `notice ${result.ok ? "notice--ok" : "notice--error"}`; notice.textContent = result.message || (result.ok ? "Ссылка создана." : "Не получилось."); }
+        }
+        return;
+      }
+      const acceptBtn = event.target.closest("[data-accept-application]");
+      if (acceptBtn) {
+        const block = acceptBtn.closest("[data-accept-block]");
+        const userId = acceptBtn.dataset.acceptApplication;
+        const faculty = acceptBtn.dataset.faculty || "";
+        acceptBtn.disabled = true;
+        const sessions = await fetch("/api/staff/assessment", { credentials: "same-origin", headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null);
+        acceptBtn.disabled = false;
+        block.textContent = "";
+        if (!sessions) { const p = document.createElement("p"); p.className = "text-danger small"; p.textContent = "Не удалось загрузить сборы ЦО. Обновите страницу."; block.append(p); return; }
+        const available = (sessions.sessions || []).filter((s) => !s.reserve && s.invitedAt && !s.stale && faculty && (s.faculties || []).includes(faculty));
+        const title = document.createElement("p"); title.className = "small strong"; title.textContent = "Принять сохранённую анкету?"; block.append(title);
+        const text = document.createElement("p"); text.className = "muted small"; text.textContent = "После закрытия приёма сохранённые ответы перейдут в общие анкеты. Если ссылка на ДЗ отсутствует, сдача ДЗ не появится. После принятия анкету нельзя будет редактировать. Кандидату придёт приглашение на день; время он выберет сам."; block.append(text);
+        if (!available.length) { const p = document.createElement("p"); p.className = "text-danger small"; p.textContent = "Нет опубликованных будущих сборов этого факультета с доступной записью."; block.append(p); return; }
+        const select = document.createElement("select"); select.className = "select select--sm";
+        const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.disabled = true; placeholder.selected = true; placeholder.textContent = "Выберите сбор"; select.append(placeholder);
+        available.forEach((session) => { const option = document.createElement("option"); option.value = session.id; const d = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(session.startsAt)); option.textContent = `${d} — ${session.title}`; select.append(option); });
+        if (available.length === 1) select.value = available[0].id;
+        block.append(select);
+        const actions = document.createElement("div"); actions.className = "row";
+        const confirm = document.createElement("button"); confirm.type = "button"; confirm.className = "btn btn--primary btn--sm"; confirm.textContent = "Принять и пригласить"; confirm.disabled = !select.value;
+        select.addEventListener("change", () => { confirm.disabled = !select.value; });
+        confirm.addEventListener("click", async () => {
+          if (!select.value) return;
+          confirm.disabled = true;
+          const result = await postJson("/api/admin/people/accept-application", { userId, sessionId: select.value });
+          if (result.ok) location.reload(); else { confirm.disabled = false; const p = document.createElement("p"); p.className = "text-danger small"; p.textContent = result.message || "Не получилось."; block.append(p); }
+        });
+        const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "btn btn--ghost btn--sm"; cancel.textContent = "Отмена"; cancel.addEventListener("click", () => location.reload());
+        actions.append(confirm, cancel); block.append(actions);
+        return;
+      }
+      const deleteBtn = event.target.closest("[data-delete-check]");
+      if (deleteBtn) {
+        const block = deleteBtn.closest("[data-delete-block]");
+        const userId = deleteBtn.dataset.deleteCheck;
+        block.hidden = false;
+        const check = await fetch(`/api/admin/people/delete-check?userId=${encodeURIComponent(userId)}`, { credentials: "same-origin", headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null);
+        const info = block.querySelector("[data-delete-info]");
+        const form = block.querySelector("[data-delete-form]");
+        if (!check) { info.textContent = "Не удалось проверить работу организатора."; form.hidden = true; return; }
+        const hasWork = check.scored + check.notes + check.interviews + check.groups > 0;
+        info.textContent = `Оценок с баллами: ${check.scored}, назначено без оценки: ${check.assigned}. Заметок собеседований: ${check.notes}, собеседований впереди: ${check.interviews}. Групп ЦО: ${check.groups}.`;
+        form.hidden = false;
+        const select = form.querySelector("select[name=successorId]");
+        select.required = hasWork;
+        select.options[0].textContent = hasWork ? "Выберите организатора" : "Никому — снять назначения";
+        const submit = form.querySelector('[type="submit"]');
+        submit.disabled = hasWork && !select.value;
+        select.addEventListener("change", () => { submit.disabled = hasWork && !select.value; });
+      }
+    });
+    // Удаление роли из чипа.
+    document.querySelectorAll("[data-revoke-role]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        const result = await postJson("/api/admin/people/revoke", { userId: button.dataset.userId, roleId: button.dataset.roleId });
+        if (result.ok) location.reload(); else { button.disabled = false; window.alert(result.message || "Не получилось снять роль."); }
+      });
+    });
+  })();
+</script>
+{% endblock %}
+{% block content %}
+{% set payload = data|default({}) %}
+{% set people = payload.people|default([]) %}
+{% set role_list = roles.roles|default([]) if roles else [] %}
+{% set nav_data = nav|default({}) %}
+{% set can = nav_data.can|default({}) %}
+{% set can_delete = can.team and can.roles %}
+{% set me_id = user.id if user else '' %}
+{% set scope = scope|default('staff') %}
+{% set query = q|default('') %}
+{% set app_labels = {'none': 'без анкеты', 'draft': 'анкета: черновик', 'submitted': 'анкета отправлена'} %}
+<div class="page">
+  {{ admin_nav(nav|default(none), current_path) }}
+  <div class="split split--wide-side">
+    <section class="stack stack--lg">
+      <div class="page-head">
+        <h1 class="font-display">Люди</h1>
+        <p class="page-lead">Организаторы и кандидаты. Роль можно выдать или снять, только если все её права есть у вас.</p>
+      </div>
+      {{ notice_slot('people') }}
+      <div data-notice></div>
+      <div class="filter-bar">
+        <label class="search-box">
+          <span class="sr-only">Поиск</span>
+          {{ icon('search', 'icon') }}
+          <input type="search" class="input" placeholder="Имя, почта или Telegram" value="{{ query }}" data-search-debounce="q" aria-label="Поиск людей">
+        </label>
+        <div class="tablist" role="tablist" aria-label="Кого показать">
+          <a role="tab" class="tab" aria-selected="{{ 'true' if scope != 'all' else 'false' }}" href="?scope=staff{% if query %}&q={{ query|urlencode }}{% endif %}">Организаторы</a>
+          <a role="tab" class="tab" aria-selected="{{ 'true' if scope == 'all' else 'false' }}" href="?scope=all{% if query %}&q={{ query|urlencode }}{% endif %}">Все</a>
+        </div>
+      </div>
+
+      <ul class="item-list">
+        {% for person in people %}
+        <li data-person>
+          <details>
+            <summary class="thread-row" style="list-style:none;align-items:center">
+              {{ avatar(person.id, person.name|initials_of, person.avatar|default(none)) }}
+              <span class="min-w-0" style="flex:1">
+                <span class="item-title block truncate{% if person.blocked %} muted{% endif %}"{% if person.blocked %} style="text-decoration:line-through;opacity:.6"{% endif %}>{{ person.name }}</span>
+                <span class="item-meta block truncate">
+                  {{ person.email or 'без почты' }}{% if person.telegramUsername %} · @{{ person.telegramUsername }}{% endif %}{% if person.nickname %} · ник {{ person.nickname }}{% endif %}{% if not person.roles and not person.isOwner %} · {{ app_labels.get(person.application, person.application) }}{% endif %}
+                </span>
+              </span>
+              <span class="row" style="gap:0.25rem;justify-content:flex-end">
+                {% if person.isOwner %}<span class="tag tag--ink">владелец</span>{% endif %}
+                {% for role in person.roles %}<span class="tag tag--muted">{{ role.name }}</span>{% endfor %}
+                {% if person.blocked %}<span class="tag tag--muted" style="background:var(--color-brand-red-soft);color:var(--color-danger)">заблокирован</span>{% endif %}
+              </span>
+            </summary>
+            <div class="stack stack--sm" style="padding:0 1rem 1rem">
+              {% if person.application == 'draft' and not person.blocked and can.assign %}
+              <div class="subcard stack stack--sm" data-accept-block>
+                <button type="button" class="link" data-accept-application="{{ person.id }}" data-faculty="{{ person.faculty or '' }}">Принять сохранённую анкету и пригласить на ЦО</button>
+              </div>
+              {% endif %}
+
+              <div class="row">
+                <span class="muted xs">Роли:</span>
+                {% for role in person.roles %}
+                <span class="tag tag--muted">{{ role.name }}
+                  <button type="button" class="link" style="padding:0;font-size:0.7rem" data-revoke-role data-user-id="{{ person.id }}" data-role-id="{{ role.id }}" aria-label="Снять роль {{ role.name }}">{{ icon('x', 'icon icon-xs') }}</button>
+                </span>
+                {% endfor %}
+                {% set grantable = role_list|selectattr('grantable')|list %}
+                <select class="select select--sm" style="width:auto;min-height:2rem;padding:0.15rem 1.8rem 0.15rem 0.5rem;font-size:0.75rem" aria-label="Выдать роль" data-post-change="/api/admin/people/grant" data-post-field="roleId" data-post-body='{{ {"userId": person.id}|tojson }}'>
+                  <option value="" selected disabled>+ выдать роль</option>
+                  {% for role in grantable %}
+                    {% if role.id not in (person.roles|map(attribute='id')|list) %}
+                    <option value="{{ role.id }}">{{ role.name }}</option>
+                    {% endif %}
+                  {% endfor %}
+                </select>
+              </div>
+
+              <p class="muted xs row" style="gap:0.3rem">{{ icon('shield', 'icon icon-sm') }} {{ 'пароль задан' if person.hasPassword else 'пароля нет' }} · {{ 'Telegram привязан' if person.hasTelegram else 'без Telegram' }}</p>
+
+              {% if person.roles and not person.hasTelegram %}
+              <form class="stack stack--sm" method="post" action="/api/admin/people/telegram" data-action="/api/admin/people/telegram" data-success="reload" data-notice-scope>
+                <input type="hidden" name="id" value="{{ person.id }}">
+                <label class="field">
+                  <span class="field-hint">Telegram для входа — войдёт через Telegram или Mini App сразу в свой аккаунт</span>
+                  <div class="row row--nowrap">
+                    <input class="input input--sm" name="telegram" value="{{ ('@' ~ person.telegramUsername) if person.telegramUsername else '' }}" placeholder="@ivan_petrov" autocomplete="off" autocapitalize="off" aria-label="Telegram для входа">
+                    <button type="submit" class="btn btn--sm" style="background:var(--color-ink);color:var(--color-paper)">Сохранить</button>
+                  </div>
+                </label>
+                <div data-notice></div>
+              </form>
+              {% endif %}
+
+              <div class="row">
+                {% if person.email and not person.blocked %}
+                <button type="button" class="btn btn--ghost btn--sm" data-people-invite="{{ person.id }}">{{ icon('key', 'icon icon-sm') }} Ссылка для пароля</button>
+                {% endif %}
+                {% if not person.isOwner and person.id != me_id %}
+                <button type="button" class="btn btn--ghost btn--sm" style="{% if person.blocked %}border-color:var(--color-ok);color:var(--color-ok){% else %}border-color:var(--color-brand-red-soft);color:var(--color-danger){% endif %}" data-post-url="/api/admin/people/block" data-post-body='{{ {"userId": person.id, "blocked": not person.blocked}|tojson }}' data-post-confirm="{{ 'Вернуть доступ ' ~ person.name ~ '?' if person.blocked else ('Заблокировать ' ~ person.name ~ '? Открытые вкладки перестанут работать сразу.') }}">{{ icon('shield', 'icon icon-sm') }} {{ 'Вернуть доступ' if person.blocked else 'Заблокировать' }}</button>
+                {% endif %}
+                {% if can_delete and person.roles and not person.isOwner and person.id != me_id %}
+                <button type="button" class="btn btn--ghost btn--sm" style="border-color:var(--color-brand-red-soft);color:var(--color-danger)" data-delete-check="{{ person.id }}">{{ icon('trash', 'icon icon-sm') }} Удалить</button>
+                {% endif %}
+                {% if person.nickname %}
+                <button type="button" class="btn btn--ghost btn--sm" data-post-url="/api/admin/people/reset-nick" data-post-body='{{ {"id": person.id}|tojson }}'>Сбросить ник</button>
+                {% endif %}
+              </div>
+
+              <div class="subcard" data-person-link hidden>
+                <code class="xs break-word" style="display:block"></code>
+                <button type="button" class="link" data-copy>{{ icon('copy', 'icon icon-sm') }} Скопировать</button>
+              </div>
+              <p class="notice small" data-person-notice role="status" hidden></p>
+
+              <div class="subcard stack stack--sm" data-delete-block hidden style="border-color:var(--color-danger)">
+                <p class="small strong">Удалить {{ person.name }} совсем?</p>
+                <p class="muted small">Аккаунт, роли и входы пропадут, вернуть их нельзя. Если человек просто временно не участвует — лучше «Заблокировать».</p>
+                <p class="muted small" data-delete-info>Смотрим, есть ли у него работа…</p>
+                <form class="stack stack--sm" method="post" action="/api/admin/people/delete" data-action="/api/admin/people/delete" data-success="reload" data-notice-scope data-delete-form hidden>
+                  <input type="hidden" name="userId" value="{{ person.id }}">
+                  <label class="field"><span class="field-label">Кому передать работу</span>
+                    <select class="select select--sm" name="successorId">
+                      <option value="">Никому — снять назначения</option>
+                      {% for item in people if item.roles and not item.blocked and item.id != person.id %}
+                      <option value="{{ item.id }}">{{ item.name }}</option>
+                      {% endfor %}
+                    </select>
+                  </label>
+                  <div data-notice></div>
+                  <button type="submit" class="btn btn--danger btn--sm">Удалить</button>
+                </form>
+              </div>
+            </div>
+          </details>
+        </li>
+        {% else %}
+        <li class="empty-state" style="border:0">Никого не нашли.</li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <aside class="stack">
+      <form class="card" data-invite-form>
+        <h2 class="card-title card-title--sm row">{{ icon('user', 'icon') }} Пригласить организатора</h2>
+        <div class="form-grid form-grid--2">
+          <label class="field"><span class="field-label">Имя</span><input class="input" name="firstName" autocomplete="off" required></label>
+          <label class="field"><span class="field-label">Фамилия</span><input class="input" name="lastName" autocomplete="off"></label>
+        </div>
+        <div class="form-grid form-grid--2">
+          <label class="field"><span class="field-label">Почта</span><input class="input" type="email" name="email" inputmode="email" autocomplete="off" required></label>
+          <label class="field"><span class="field-label">Telegram — по желанию</span><input class="input" name="telegram" placeholder="@ivan_petrov" autocomplete="off"><span class="field-hint">Войдёт через Telegram с этим ником — попадёт в свой аккаунт организатора.</span></label>
+        </div>
+        <label class="field"><span class="field-label">Роль</span>
+          <select class="select" name="roleId" required>
+            {% for role in role_list %}<option value="{{ role.id }}">{{ role.name }}</option>{% endfor %}
+          </select>
+        </label>
+        <p class="notice small" data-notice role="status" hidden></p>
+        <div class="subcard stack stack--sm" data-invite-link hidden>
+          <code class="xs break-word" style="display:block"></code>
+          <button type="button" class="btn btn--ghost btn--sm" data-copy>{{ icon('copy', 'icon') }} Скопировать ссылку</button>
+          <p class="muted xs">Ссылка личная и действует неделю. Отправьте её человеку в личные сообщения.</p>
+        </div>
+        <button type="submit" class="btn btn--primary">{{ icon('send', 'icon') }} Создать приглашение</button>
+      </form>
+    </aside>
+  </div>
+</div>
+{% endblock %}

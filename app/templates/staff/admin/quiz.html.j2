@@ -1,0 +1,118 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Тест про ША" %}
+{% set current_path = current_path|default('/staff/admin/quiz') %}
+{% from "staff/_ui.html.j2" import icon, admin_nav, notice_slot %}
+{% from "staff/_charts.html.j2" import stat, histogram_chart, bar_list %}
+{% block page_id %}staff-admin-quiz{% endblock %}
+{% block scripts %}
+<script type="module">
+  (function () {
+    document.querySelectorAll("[data-quiz-form]").forEach((form) => {
+      const textarea = form.querySelector("textarea[name=options]");
+      const select = form.querySelector("select[name=correct]");
+      if (!textarea || !select) return;
+      const sync = () => {
+        const current = select.value;
+        const lines = textarea.value.split("\n").map((s) => s.trim()).filter(Boolean);
+        select.textContent = "";
+        lines.forEach((line, index) => {
+          const option = document.createElement("option");
+          option.value = String(index);
+          option.textContent = line;
+          select.append(option);
+        });
+        if ([...select.options].some((o) => o.value === current)) select.value = current;
+      };
+      textarea.addEventListener("input", sync);
+    });
+  })();
+</script>
+{% endblock %}
+{% block content %}
+{% set results_data = results|default({}) %}
+{% set stats = results_data.stats|default(stats|default(none)) %}
+{% set can_export = results_data.canExport|default(false) %}
+{% set qlist = (quiz.questions|default([])) if quiz is defined and quiz else (questions|default([])) %}
+{% set percent = namespace() %}
+{% macro quiz_form(question, form_id) %}
+<form class="editor-panel" id="{{ form_id }}" method="post" action="/api/admin/quiz/save" data-action="/api/admin/quiz/save" data-success="reload" data-notice-scope data-quiz-form hidden>
+  {% if question %}<input type="hidden" name="id" value="{{ question.id }}">{% endif %}
+  <h2 class="card-title card-title--sm">{{ 'Новый вопрос' if not question else 'Править вопрос' }}</h2>
+  <label class="field"><span class="field-label">Вопрос</span><input class="input" name="text" value="{{ question.text if question else '' }}" required></label>
+  <label class="field"><span class="field-label">Варианты — каждый с новой строки</span><textarea class="textarea" name="options" rows="5" data-type="lines" required>{{ (question.options|join('\n')) if question else '' }}</textarea></label>
+  <label class="field"><span class="field-label">Верный вариант</span>
+    <select class="select" name="correct" data-type="number">
+      {% if question %}{% for option in question.options %}<option value="{{ loop.index0 }}"{% if loop.index0 == question.correct %} selected{% endif %}>{{ option }}</option>{% endfor %}{% endif %}
+    </select>
+  </label>
+  <label class="check"><input type="checkbox" name="isActive" value="1" class="check-input" data-type="bool"{% if not question or question.isActive %} checked{% endif %}><span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span><span class="check-label">Активен (попадает в тест)</span></label>
+  <div data-notice></div>
+  <div class="row"><button type="submit" class="btn btn--primary btn--sm">Сохранить</button><button type="button" class="btn btn--ghost btn--sm" data-reveal-close="#{{ form_id }}">Отмена</button></div>
+</form>
+{% endmacro %}
+<div class="page page--narrow">
+  {% if nav is defined and nav %}{{ admin_nav(nav, current_path) }}{% endif %}
+  <div class="row row--between">
+    <h1 class="card-title">Тест про ША</h1>
+    <button type="button" class="btn btn--primary btn--sm" data-reveal-target="#quiz-form-new" aria-expanded="false">{{ icon('plus', 'icon') }} Вопрос</button>
+  </div>
+  <p class="muted small">Тест — все активные вопросы по порядку, варианты кандидату перемешиваются. Попытка одна, в конце кандидат видит только число баллов; верные ответы не уходят в браузер. На отбор тест не влияет. Если кандидаты уже проходят тест, меняйте вопросы осторожно: те, кто прошёл раньше, отвечали на старые.</p>
+  <div data-notice></div>
+
+  {% if stats %}
+  <section class="stack">
+    <div class="row row--between">
+      <h2 class="card-title card-title--sm">Итоги</h2>
+      {% if can_export and stats.participants %}
+      <a class="btn btn--ghost btn--sm" href="/api/admin/quiz/results.csv">{{ icon('download', 'icon') }} CSV</a>
+      {% endif %}
+    </div>
+    <div class="grid-3">
+      {{ stat('Прошли', stats.participants|format_count, 'на сайте ' ~ (stats.bySource.site|default(0)) ~ ' · в боте ' ~ (stats.bySource.bot|default(0))) }}
+      {{ stat('Средний балл', '—' if stats.average is none else stats.average|format_score) }}
+      {{ stat('Ответили на всё верно', (stats.distribution[-1].count if stats.distribution else 0)|format_count) }}
+    </div>
+    {% if stats.participants %}
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">Баллы</h2><p class="dash-card-hint">Сколько человек набрали каждый балл.</p></header>
+      {{ histogram_chart('quiz-hist', stats.distribution|map(attribute='count')|list, stats.average, 'Распределение баллов теста про ША') }}
+    </section>
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">Вопросы — от сложного к простому</h2><p class="dash-card-hint">Доля верных ответов и среднее время на вопрос.</p></header>
+      {% set hard_rows = [] %}
+      {% for row in stats.questions|sort(attribute='correctShare') %}
+        {% set seconds = (row.averageMs / 1000)|round(1) %}
+        {% set _ = hard_rows.append({'label': row.question, 'value': (row.correctShare * 100)|round(0)|int, 'share': (row.correctShare * 100)|round(0)|int ~ '%', 'hint': 'ответили ' ~ row.answered ~ ' · в среднем ' ~ seconds ~ ' с'}) %}
+      {% endfor %}
+      {{ bar_list(hard_rows, 'Вопросов пока нет.') }}
+    </section>
+    {% else %}
+    <p class="muted small">Тест ещё никто не прошёл.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  <h2 class="card-title card-title--sm">Вопросы</h2>
+  <ul class="stack stack--sm">
+    {% for question in qlist %}
+    <li class="stack stack--sm">
+      <div class="quiz-question-row{% if not question.isActive %} is-off{% endif %}">
+        <span class="muted small num" style="width:1.5rem">{{ loop.index }}</span>
+        <span class="min-w-0" style="flex:1">
+          <span class="strong small block truncate">{{ question.text }}</span>
+          <span class="muted xs block truncate">Верный: {{ question.options[question.correct] if question.options and question.correct < question.options|length else '—' }} · всего {{ question.options|length }}</span>
+        </span>
+        <button type="button" class="icon-btn" aria-label="Выше" data-post-url="/api/admin/quiz/move" data-post-body='{{ {"id": question.id, "dir": "up"}|tojson }}'{% if loop.first %} disabled{% endif %}>{{ icon('arrow-up', 'icon') }}</button>
+        <button type="button" class="icon-btn" aria-label="Ниже" data-post-url="/api/admin/quiz/move" data-post-body='{{ {"id": question.id, "dir": "down"}|tojson }}'{% if loop.last %} disabled{% endif %}>{{ icon('arrow-down', 'icon') }}</button>
+        <button type="button" class="icon-btn" aria-label="Править" data-reveal-target="#quiz-form-{{ question.id }}" aria-expanded="false">{{ icon('pencil', 'icon') }}</button>
+        <button type="button" class="icon-btn is-danger" aria-label="Удалить" data-post-url="/api/admin/quiz/delete" data-post-body='{{ {"id": question.id}|tojson }}' data-post-confirm="Удалить вопрос теста «{{ question.text }}»?">{{ icon('trash', 'icon') }}</button>
+      </div>
+      {{ quiz_form(question, 'quiz-form-' ~ question.id) }}
+    </li>
+    {% else %}
+    <li class="empty-state">Вопросов пока нет — добавьте первый.</li>
+    {% endfor %}
+  </ul>
+  <div class="card">{{ quiz_form(none, 'quiz-form-new') }}</div>
+</div>
+{% endblock %}

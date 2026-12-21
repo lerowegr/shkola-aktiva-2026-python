@@ -1,0 +1,59 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Журнал действий" %}
+{% set current_path = current_path|default('/staff/admin/audit') %}
+{% from "staff/_ui.html.j2" import icon, admin_nav %}
+{% block page_id %}staff-admin-audit{% endblock %}
+{% block content %}
+{% set payload = data|default({}) %}
+{% set rows = payload.rows|default([]) %}
+{% set more = payload.more|default(payload.nextOffset is not none and payload.nextOffset is defined) %}
+{% set selected_group = group|default('') %}
+{% set groups = [
+  {'key': '', 'label': 'Всё'}, {'key': 'review', 'label': 'Оценки'}, {'key': 'decision', 'label': 'Решения'},
+  {'key': 'application', 'label': 'Анкеты'}, {'key': 'stage', 'label': 'Этапы'}, {'key': 'interview', 'label': 'Собеседования'},
+  {'key': 'role', 'label': 'Роли'}, {'key': 'user', 'label': 'Доступ'}, {'key': 'invite', 'label': 'Приглашения'},
+  {'key': 'form', 'label': 'Анкета и оценка'}, {'key': 'broadcast', 'label': 'Рассылки'}, {'key': 'auth', 'label': 'Входы'}
+] %}
+{% macro audit_details(row) %}
+{% set meta = row.meta|default({}) %}
+{% set parts = [] %}
+{% if meta.criterion is defined and meta.criterion is string %}{% set _ = parts.append(meta.criterion ~ ': ' ~ meta.get('from', '—') ~ ' → ' ~ meta.get('to', '—')) %}{% endif %}
+{% if meta.label is defined and meta.label is string %}{% set _ = parts.append(meta.label) %}{% endif %}
+{% if meta.title is defined and meta.title is string %}{% set _ = parts.append(meta.title) %}{% endif %}
+{% if meta.name is defined and meta.name is string %}{% set _ = parts.append(meta.name) %}{% endif %}
+{% if meta.outcome is defined and meta.outcome is string %}{% set _ = parts.append('проходит' if meta.outcome == 'PASSED' else 'не проходит') %}{% endif %}
+{% if meta.direction is defined and meta.direction in [-1, 1] %}{% set _ = parts.append('выше' if meta.direction == -1 else 'ниже') %}{% endif %}
+{% if meta.count is defined and meta.count is number %}{% set _ = parts.append(meta.count ~ ' шт.') %}{% endif %}
+{% if meta.reviewer is defined and meta.reviewer is string %}{% set _ = parts.append('→ ' ~ meta.reviewer) %}{% endif %}
+{{ parts|join(' · ') }}
+{% endmacro %}
+<div class="page page--mid">
+  {{ admin_nav(nav|default(none), current_path) }}
+  <div class="page-head">
+    <h1 class="font-display">Журнал действий</h1>
+    <p class="page-lead">Всё, что меняли организаторы, и входы. Записи не удаляются и не правятся.</p>
+  </div>
+  <div class="row" style="gap:0.35rem">
+    {% for item in groups %}
+    <a class="pill {{ 'pill--done' if selected_group == item.key else 'pill--muted' }}" style="text-decoration:none;min-height:2rem;{% if selected_group == item.key %}background:var(--color-ink);color:var(--color-paper);border-color:var(--color-ink){% endif %}" href="{{ '?group=' ~ item.key if item.key else current_path }}"{% if selected_group == item.key %} aria-current="page"{% endif %}>{{ item.label }}</a>
+    {% endfor %}
+  </div>
+  <ul class="item-list" data-audit-list>
+    {% for row in rows %}
+    <li class="audit-row">
+      <span class="muted xs">{{ row.createdAt|msk_format('d MMM, HH:mm:ss') }}</span>
+      <span class="min-w-0">
+        <span class="small strong" style="display:block">{{ row.label }}{% if row.subject %} — {{ row.subject }}{% endif %}</span>
+        {% set details_text = audit_details(row)|trim %}
+        {% if details_text %}<span class="muted xs truncate" style="display:block">{{ details_text }}</span>{% endif %}
+      </span>
+      <span class="muted small audit-actor">{{ row.actor or 'система' }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if not rows %}<p class="muted small center">Записей нет.</p>{% endif %}
+  {% if more and rows %}
+  <button type="button" class="btn btn--ghost btn--inline" data-audit-more data-before="{{ rows[-1].createdAt }}" data-offset="{{ payload.nextOffset|default(none) }}" data-group="{{ selected_group }}">Показать ещё</button>
+  {% endif %}
+</div>
+{% endblock %}

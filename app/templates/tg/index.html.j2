@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#252525">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Школа Актива</title>
+  {% if vite_tg_css is defined and vite_tg_css %}
+    <link rel="stylesheet" href="{{ vite_tg_css }}">
+  {% elif vite_staff_css is defined and vite_staff_css %}
+    <link rel="stylesheet" href="{{ vite_staff_css }}">
+  {% else %}
+    <link rel="stylesheet" href="{{ staff_asset('staff.css') }}">
+  {% endif %}
+</head>
+<body class="staff-body" data-page="tg" data-tg-root>
+  <main class="tg-page">
+    <span class="mark mark--tg" aria-hidden="true"><span>ША</span></span>
+
+    <div data-tg-state="loading" class="stack stack--sm" style="align-items:center">
+      <p class="muted" aria-live="polite">Входим…</p>
+    </div>
+
+    <div data-tg-state="outside" class="stack stack--sm" style="align-items:center;width:100%" hidden>
+      <p>Эта страница открывается из Telegram-бота.</p>
+      <a class="btn btn--ghost" href="/login">Войти на сайте</a>
+    </div>
+
+    <div data-tg-state="message" class="stack stack--sm" style="width:100%" hidden>
+      <p class="notice notice--error" data-tg-message role="alert" aria-live="assertive"></p>
+      <button type="button" class="btn btn--primary" data-tg-retry>Попробовать ещё раз</button>
+      <a class="link" href="/login">Войти на сайте</a>
+    </div>
+
+    <div data-tg-state="ready" class="stack" style="align-items:center;width:100%" hidden>
+      <div class="stack stack--sm" style="align-items:center;gap:0.25rem">
+        <h1 class="font-display" style="font-size:1.8rem">Школа Актива</h1>
+        <p class="muted">С чего начнём?</p>
+      </div>
+      <div class="stack" style="width:100%;text-align:left">
+        <section class="tg-card">
+          <span class="text-accent" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>
+          </span>
+          <h2>Тест про ША</h2>
+          <p class="muted small">Узнай, насколько хорошо ты знаешь Школу Актива. В конце — твой результат и переход к регистрации на ША.</p>
+          <a class="btn btn--primary" href="/test" data-tg-test>Открыть тест →</a>
+        </section>
+        <section class="tg-card">
+          <span class="muted" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          </span>
+          <h2>Сайт и личный кабинет</h2>
+          <p class="muted small">Узнай больше о ША, зарегистрируйся на отбор или продолжи заполнять анкету в своём кабинете.</p>
+          <a class="btn btn--ghost" href="/" data-tg-site>Открыть сайт ША</a>
+        </section>
+      </div>
+    </div>
+
+    <noscript>
+      <style>[data-tg-state="loading"] { display: none; } [data-tg-state="outside"] { display: flex !important; }</style>
+    </noscript>
+  </main>
+
+  {% if vite_tg_js is defined and vite_tg_js %}
+    <script type="module" src="{{ vite_tg_js }}"></script>
+  {% else %}
+    <script type="module" src="{{ staff_asset('tg.js') }}"></script>
+  {% endif %}
+</body>
+</html>

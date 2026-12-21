@@ -1,0 +1,207 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Итоги отбора" %}
+{% set current_path = current_path|default('/staff/decisions') %}
+{% from "staff/_ui.html.j2" import icon, avatar, notice_slot, faculty_filter %}
+{% block page_id %}staff-decisions{% endblock %}
+{% block scripts %}
+<script type="module">
+  (function () {
+    document.addEventListener("staff:action", (event) => {
+      const { ok, form } = event.detail || {};
+      if (!ok || !form?.matches("[data-comment-form]")) return;
+      const textarea = form.querySelector("textarea");
+      if (textarea) textarea.value = "";
+      const section = form.closest("[data-comments-panel]");
+      const row = form.closest("[data-decision-row]");
+      const toggle = row?.querySelector("[data-comments-toggle]");
+      if (section && toggle && !section.hidden) {
+        section.hidden = true;
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.click();
+      }
+    });
+  })();
+</script>
+{% endblock %}
+{% block content %}
+{% set payload = data|default({}) %}
+{% set rows = payload.rows|default([]) %}
+{% set selected_faculty = faculty|default(query_faculty|default('')) %}
+{% set participation_filter = participation|default(query_participation|default('')) %}
+{% set sort_mode = sort|default('decision') %}
+{% set part_labels = {'APPLICATION': 'Анкета', 'HOMEWORK': 'ДЗ', 'ASSESSMENT': 'ЦО', 'INTERVIEW': 'Собес'} %}
+{% set participation_labels = {'pending': 'Ждём анкету', 'confirmed': 'Участие подтверждено', 'declined': 'Не сможет приехать'} %}
+{% set decision_labels = {'PASSED': 'Проходит', 'RESERVE': 'Резерв', 'REJECTED': 'Не проходит'} %}
+{% set parts = rows[0].parts|map(attribute='stage')|list if rows and rows[0].parts else [] %}
+{% set filtered = [] %}
+{% set counts = namespace(passed=0, reserve=0, rejected=0, none=0, published=0, invited=0, confirmed=0, declined=0, pending=0) %}
+{% for row in rows %}
+  {% set fac = row.faculty %}
+  {% set fac_ok = (not selected_faculty) or (selected_faculty == 'none' and not fac) or (fac == selected_faculty) %}
+  {% if fac_ok %}
+    {% if row.decision == 'PASSED' %}{% set counts.passed = counts.passed + 1 %}{% elif row.decision == 'RESERVE' %}{% set counts.reserve = counts.reserve + 1 %}{% elif row.decision == 'REJECTED' %}{% set counts.rejected = counts.rejected + 1 %}{% else %}{% set counts.none = counts.none + 1 %}{% endif %}
+    {% if row.published %}{% set counts.published = counts.published + 1 %}{% endif %}
+    {% if row.participation %}
+      {% set counts.invited = counts.invited + 1 %}
+      {% if row.participation.state == 'confirmed' %}{% set counts.confirmed = counts.confirmed + 1 %}{% elif row.participation.state == 'declined' %}{% set counts.declined = counts.declined + 1 %}{% else %}{% set counts.pending = counts.pending + 1 %}{% endif %}
+    {% endif %}
+    {% set _ = filtered.append(row) %}
+  {% endif %}
+{% endfor %}
+{% set sorted_rows = filtered|sort(attribute='decision') if sort_mode == 'decision' else filtered %}
+{% set displayed = [] %}
+{% for row in sorted_rows %}
+  {% if not participation_filter or (row.participation and row.participation.state == participation_filter) %}
+    {% set _ = displayed.append(row) %}
+  {% endif %}
+{% endfor %}
+{% macro card_url(row, stage=None) -%}
+/staff/applications/{{ row.id }}?from=all&return=decisions{% if selected_faculty %}&faculty={{ selected_faculty|urlencode }}{% endif %}{% if stage in ['HOMEWORK', 'INTERVIEW'] %}&stage={{ stage }}{% endif %}#previous-reviews
+{%- endmacro %}
+<div class="page">
+  <div class="page-head">
+    <h1 class="font-display">Итоги отбора</h1>
+    <p class="page-lead">Отсева между этапами нет: все, кто отправил анкету, проходят ДЗ, центр оценки и собеседование. Здесь — одно решение в конце. Итог — сумма средних баллов этапов. Отметки пока остаются черновиками: публикация результатов временно отключена. Резерв виден только организаторам.</p>
+  </div>
+
+  <section class="card" style="display:grid;gap:1rem;align-items:center">
+    <dl class="grid-4" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:0.5rem">
+      {% for tile in [
+        {'label': 'Проходят', 'value': counts.passed, 'tone': 'var(--color-ok)'},
+        {'label': 'Резерв (только для нас)', 'value': counts.reserve, 'tone': '#92400e'},
+        {'label': 'Не проходят', 'value': counts.rejected, 'tone': 'var(--color-danger)'},
+        {'label': 'Без решения', 'value': counts.none, 'tone': ''},
+        {'label': 'Опубликовано', 'value': counts.published, 'tone': ''}
+      ] %}
+      <div class="subcard stack stack--sm" style="align-items:center;text-align:center;gap:0.2rem;flex-direction:column-reverse">
+        <dt class="muted xs">{{ tile.label }}</dt>
+        <dd class="font-display" style="font-size:1.5rem;line-height:1;color:{{ tile.tone or 'inherit' }}">{{ tile.value }}</dd>
+      </div>
+      {% endfor %}
+    </dl>
+    <div class="stack" style="flex-direction:row;flex-wrap:wrap;align-items:flex-end;gap:0.75rem">
+      <form class="row" method="post" action="/api/staff/decisions/bulk" data-action="/api/staff/decisions/bulk" data-success="reload" data-notice-scope style="align-items:flex-end">
+        <label class="field"><span class="field-label xs">Проходят от итога</span>
+          <input class="input input--sm" style="width:7rem" type="number" name="threshold" min="0" step="0.5" inputmode="decimal" required>
+        </label>
+        <button type="submit" class="btn btn--ghost btn--sm">Применить</button>
+        <div data-notice></div>
+      </form>
+      <div class="stack stack--sm">
+        <a class="btn btn--ghost btn--sm" href="/api/staff/decisions/export" download="sha-final-lists.xlsx">{{ icon('download', 'icon') }} Скачать Excel: берём и резерв</a>
+        <span class="muted xs">Все факультеты, включая черновики.</span>
+      </div>
+    </div>
+  </section>
+  {{ notice_slot('decisions') }}
+  <div data-notice></div>
+
+  <section class="card">
+    <h2 class="strong small">Анкета участника</h2>
+    <p class="muted small">Приглашены {{ counts.invited }} · Подтвердили {{ counts.confirmed }} · Отказались {{ counts.declined }} · Ждём ответа {{ counts.pending }}</p>
+    <div class="row">
+      <a class="btn btn--ghost btn--sm" href="/api/staff/decisions/selection.csv?kind=completed">CSV · были на ЦО и собеседовании</a>
+      <a class="btn btn--ghost btn--sm" href="/api/staff/decisions/selection.csv?kind=participation">CSV · анкеты участников</a>
+    </div>
+    <span class="muted xs">Выгрузки включают все факультеты.</span>
+  </section>
+
+  <div class="filter-bar">
+    {{ faculty_filter(selected_faculty) }}
+    <label class="field"><span class="field-label">Анкета участника</span>
+      <select class="select select--sm" data-query-param="participation" aria-label="Анкета участника">
+        <option value="">Все анкеты</option>
+        {% for value, label in participation_labels.items() %}<option value="{{ value }}"{% if participation_filter == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field"><span class="field-label">Сортировка</span>
+      <select class="select select--sm" data-query-param="sort" aria-label="Сортировка итогов">
+        <option value="decision"{% if sort_mode == 'decision' %} selected{% endif %}>Берём → резерв → не берём · по баллам</option>
+        <option value="score"{% if sort_mode == 'score' %} selected{% endif %}>Только по баллам</option>
+      </select>
+    </label>
+    <span class="muted small">Показано {{ displayed|length }} из {{ rows|length }}</span>
+    <span class="muted xs">Порог применяется ко всем факультетам.</span>
+  </div>
+
+  <section class="card card--flush">
+    <div class="rank-head" aria-hidden="true" style="--cols: 40px 2fr repeat({{ parts|length }}, minmax(0, 0.7fr)) 1fr 300px">
+      <span>#</span><span>Кандидат</span>
+      {% for part in parts %}<span class="center">{{ part_labels.get(part, part) }}</span>{% endfor %}
+      <span>Итог</span><span>Решение</span>
+    </div>
+    <ol>
+      {% for row in displayed %}
+      <li class="rank-row" data-decision-row data-application-id="{{ row.id }}" data-published="{{ '1' if row.published else '0' }}">
+        <span class="muted small">{{ loop.index }}</span>
+        <a class="row min-w-0" href="{{ card_url(row) }}" style="text-decoration:none;align-items:flex-start">
+          {{ avatar(row.id, row.initials|default(row.name)) }}
+          <span class="stack stack--sm min-w-0" style="gap:0.1rem">
+            <span class="item-title block truncate">{{ row.name }}</span>
+            <span class="muted xs block truncate">{{ row.faculty or 'Факультет не указан' }}</span>
+            <span class="xs block {% if row.assessmentPassed %}text-ok{% else %}text-danger{% endif %}">{{ 'ЦО пройден' if row.assessmentPassed else 'ЦО не пройден' }}</span>
+            {% if row.participation %}<span class="muted xs block">{{ participation_labels.get(row.participation.state, row.participation.state) }}</span>
+            {% elif row.decision == 'PASSED' %}<span class="muted xs block">Анкета ещё не отправлена кандидату</span>{% endif %}
+            {% if row.telegramUsername %}<span class="muted xs block truncate">@{{ row.telegramUsername }}</span>{% endif %}
+            {% if row.latestComment %}<span class="muted xs block truncate" title="{{ row.latestComment }}">💬 {{ row.latestComment }}</span>{% endif %}
+          </span>
+        </a>
+        <span class="rank-cell-full row row--wrap" style="gap:0.35rem;grid-column:2">
+          {% for part in row.parts|default([]) %}
+          <a class="part-chip" href="{{ card_url(row, part.stage) }}" title="{{ part_labels.get(part.stage, part.stage) }}: {{ part.average if part.average is not none else 'нет оценки' }} из {{ part.max }}">
+            <span class="muted">{{ part_labels.get(part.stage, part.stage) }}</span>
+            {% if part.average is not none %}<b>{{ part.average }}</b>{% else %}<span class="muted">—</span>{% endif %}<span class="muted">/{{ part.max }}</span>
+          </a>
+          {% endfor %}
+        </span>
+        <span class="rank-cell-full stack stack--sm" style="gap:0.2rem">
+          <span class="small"><b>{{ row.average if row.average is not none else '—' }}</b><span class="muted"> / {{ row.max }}</span></span>
+          <span class="muted xs">проверено {{ row.reviewed }} из {{ row.reviewers }}</span>
+          {% if row.markers %}<span class="row row--wrap" style="gap:0.25rem">{% for marker in row.markers %}<span class="tag">{{ marker }}</span>{% endfor %}</span>{% endif %}
+        </span>
+        <div class="rank-cell-full row row--wrap" style="gap:0.35rem;align-items:center">
+          {% if row.published %}
+            <span class="pill {{ 'pill--done' if row.decision == 'PASSED' else ('pill--warn' if row.decision == 'RESERVE' else 'pill--danger') }}">{{ icon('lock', 'icon icon-sm') }} {{ decision_labels.get(row.decision, '—') }}</span>
+            {% if row.decision == 'RESERVE' %}
+            <form method="post" action="/api/staff/decisions/promote" data-action="/api/staff/decisions/promote" data-success="reload" data-confirm="Пригласить {{ row.name }} на освободившееся место? Ему придёт уведомление." data-notice-scope>
+              <input type="hidden" name="applicationId" value="{{ row.id }}">
+              <button type="submit" class="btn btn--ghost btn--sm">Пригласить</button>
+            </form>
+            {% endif %}
+          {% else %}
+            <button type="button" class="decision-btn is-reserve" data-decision="RESERVE" aria-pressed="{{ 'true' if row.decision == 'RESERVE' else 'false' }}">{{ icon('clock', 'icon icon-sm') }} Резерв</button>
+            <button type="button" class="decision-btn is-passed" data-decision="PASSED" aria-pressed="{{ 'true' if row.decision == 'PASSED' else 'false' }}">{{ icon('check', 'icon icon-sm') }} Проходит</button>
+            <button type="button" class="decision-btn is-rejected" data-decision="REJECTED" aria-pressed="{{ 'true' if row.decision == 'REJECTED' else 'false' }}">{{ icon('x', 'icon icon-sm') }} Нет</button>
+          {% endif %}
+          <button type="button" class="btn btn--ghost btn--sm" data-comments-toggle aria-expanded="false" aria-controls="comments-{{ row.id }}">{{ icon('message-square', 'icon icon-sm') }} {{ ('Комментарии · ' ~ row.commentCount) if row.commentCount else 'Комментарий' }}</button>
+        </div>
+        {% if row.participation %}
+        <div class="rank-cell-full row">
+          {% set can_reply = (user and (user.isOwner or 'messages.reply' in user.permissions)) if user else false %}
+          {% if can_reply %}<button type="button" class="link" data-open-thread="{{ row.id }}">Написать кандидату</button>{% endif %}
+          {% if row.participation.hasScan %}<a class="link" href="/api/staff/decisions/participation-scan?applicationId={{ row.id }}">Скачать заявление</a>{% endif %}
+        </div>
+        {% endif %}
+        <section id="comments-{{ row.id }}" class="subcard rank-cell-full" data-comments-panel hidden>
+          <h3 class="strong small">Комментарии: {{ row.name }}</h3>
+          <p class="muted xs">Видны только организаторам. Кандидату не отправляются.</p>
+          <p class="text-danger small" data-comments-error role="alert" hidden></p>
+          <div class="stack stack--sm" data-comments-list style="margin-top:0.5rem"></div>
+          <form class="stack stack--sm" method="post" action="/api/staff/decisions/comment" data-action="/api/staff/decisions/comment" data-success="custom" data-comment-form data-notice-scope style="margin-top:0.75rem">
+            <input type="hidden" name="applicationId" value="{{ row.id }}">
+            <label class="field"><span class="field-label">Новый комментарий</span>
+              <textarea class="textarea" name="body" rows="3" maxlength="1200" required hint="Кратко о кандидате или причине решения"></textarea>
+              <span class="field-hint">Кратко о кандидате или причине решения</span>
+            </label>
+            <div data-notice></div>
+            <button type="submit" class="btn btn--primary btn--sm" style="align-self:flex-start">Добавить комментарий</button>
+          </form>
+        </section>
+      </li>
+      {% else %}
+      <li class="empty-state" style="border:0;border-radius:0">{{ 'По выбранным фильтрам кандидатов нет.' if rows else 'Пока никто не отправил анкету.' }}</li>
+      {% endfor %}
+    </ol>
+  </section>
+</div>
+{% endblock %}

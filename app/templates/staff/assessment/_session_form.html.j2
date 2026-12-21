@@ -1,0 +1,51 @@
+{% from "staff/_ui.html.j2" import icon, checkbox %}
+{#- Форма сбора ЦО: новая (session is none) или редактирование. -#}
+<form class="stack" method="post" action="/api/staff/assessment/session" data-action="/api/staff/assessment/session" data-success="reload" data-notice-scope>
+  {% if session %}<input type="hidden" name="id" value="{{ session.id }}">{% endif %}
+  <label class="field">
+    <span class="field-label">Название</span>
+    <input class="input" name="title" maxlength="80" value="{{ session.title|default('') if session else '' }}" placeholder="{{ 'Резервный день' if session and session.reserve else 'Понедельник: СНиМК и МЭО' }}" required>
+  </label>
+  <div class="form-grid form-grid--2">
+    <label class="field"><span class="field-label">Корпус</span><input class="input" name="building" maxlength="120" value="{{ session.building|default('') if session else '' }}" placeholder="Например, 2 или «Главный»"></label>
+    <label class="field"><span class="field-label">Общая аудитория</span><input class="input" name="room" maxlength="120" value="{{ session.room|default('') if session else '' }}" placeholder="Например, лекционная 305"></label>
+  </div>
+  <label class="field">
+    <span class="field-label">Начало — по Москве</span>
+    <input class="input" type="datetime-local" name="startsAt" value="{{ session.startsAt|msk_input_value if session and session.startsAt else '' }}" required>
+  </label>
+  <label class="field">
+    <span class="field-label">Лимит записей на это время</span>
+    <input class="input" type="number" name="capacity" min="1" max="10000" step="1" value="{{ session.capacity if session else 50 }}" required>
+    <span class="field-hint">Учитываются только выбравшие это время. Приглашение на день и очередь резерва место не занимают. Для объединённого слота лимит общий на все его факультеты.</span>
+  </label>
+  <label class="field">
+    <span class="field-label">Заметка для кандидатов — необязательно</span>
+    <textarea class="textarea" name="note" rows="2" maxlength="500" placeholder="Например: вход со двора, возьмите студенческий">{{ session.note|default('') if session else '' }}</textarea>
+  </label>
+  <fieldset class="subcard stack stack--sm">
+    <label class="check">
+      <input type="checkbox" name="reserve" value="1" class="check-input" data-type="bool"{% if session and session.reserve %} checked{% endif %}>
+      <span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span>
+      <span class="check-label">Это время резервного дня (31 октября)</span>
+    </label>
+    <p class="muted xs">В один резервный день можно создать несколько времён. Кандидаты сами выбирают время; при необходимости отправьте предложение из очереди.</p>
+    <p class="small strong">Каких факультетов приглашаем</p>
+    <p class="muted xs">Факультет кандидат указал при регистрации. Это только выбор, кого пригласить, — оценка общая.</p>
+    <div class="grid-4" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+      {% for faculty in FACULTIES %}
+      <label class="check">
+        <input type="checkbox" name="faculties" value="{{ faculty }}" class="check-input"{% if session and faculty in session.faculties %} checked{% endif %}>
+        <span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span>
+        <span class="check-label">{{ faculty }}</span>
+      </label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  {% if session %}<p class="muted xs">Приглашённые видят место и время из приглашения. Поменяли — нажмите «Сообщить об изменении» у сбора.</p>{% endif %}
+  <div data-notice></div>
+  <div class="row">
+    <button type="submit" class="btn btn--primary btn--inline">{{ 'Сохранить' if session else 'Создать сбор' }}</button>
+    {% if session %}<button type="button" class="btn btn--ghost btn--inline" data-reveal-close="#edit-session-{{ session.id }}">Отмена</button>{% endif %}
+  </div>
+</form>

@@ -1,0 +1,328 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Рассылки" %}
+{% set current_path = current_path|default('/staff/admin/broadcast') %}
+{% from "staff/_ui.html.j2" import icon, admin_nav, notice_slot %}
+{% block page_id %}staff-admin-broadcast{% endblock %}
+{% set segment_labels = segments|default({
+  'candidates': 'Все кандидаты',
+  'drafts': 'Начали анкету, но не отправили',
+  'submitted': 'Отправили анкету',
+  'homework_submitted': 'Сдали домашнее задание',
+  'in_assessment': 'Придут на центр оценки (ответили «буду» или «резервный день»)',
+  'no_assessment': 'Отправили анкету, но не ответили на приглашение на ЦО',
+  'not_booked': 'Отправили анкету, но не записались на собеседование',
+  'booked': 'Записаны на собеседование',
+  'sha_arrival': 'Прошли на ША — подтвердить приезд',
+  'sha_message': 'Прошли на ША — отправить сообщение',
+  'sha_test': 'Прошли на ША — отправить тест',
+  'sha_participation': 'Прошли на ША — отправить анкету участника',
+  'accepted': 'Прошли отбор (итоги опубликованы)',
+  'rejected': 'Не прошли отбор',
+  'staff': 'Организаторы'
+}) %}
+{% set arrival_title = 'Привет!' %}
+{% set arrival_body = 'До Школы Актива осталось меньше суток, нам нужно финальное понимание о твоем пребывание в стенах Лесного Озера.
+
+Подтверди участие в проекте кнопкой ниже 👇
+
+Если твои планы не поменялись, то мы ждем тебя с 6:30 до 7:10 на Ленинградском проспекте 49/2 (м. Аэропорт)' %}
+{% set participation_title = 'Ты прошёл отбор в Школу Актива!' %}
+{% set participation_body = 'Поздравляем! Заполни анкету участника и сообщи, сможешь ли ты быть с нами все три дня, 27–29 ноября.
+
+Пожалуйста, отправь заполненную анкету до 07:59 МСК 19 ноября 2026 года. Если мы не получим ответ к этому сроку, твоё участие в Школе Актива может быть отменено.' %}
+{% set questions_default = {
+  'consent': 'Я даю своё согласие на обработку (в том числе на сбор, систематизацию, накопление, хранение, уточнение (обновление, изменение), использование, распространение, передачу (в том числе трансграничную передачу), обезличивание, блокирование и уничтожение моих персональных данных в соответствии с требованиями ФЗ №152-ФЗ «О персональных данных».',
+  'attending': 'Сможешь ли ты быть все три дня на Школе Актива 27–29 ноября? Приехать позже или уехать раньше не получится.',
+  'passportName': 'ФИО полностью, как в паспорте',
+  'passportNumber': 'Серия и номер паспорта (4522 123456)',
+  'passportDate': 'Дата выдачи паспорта (01.01.2026)',
+  'passportIssuer': 'Кем выдан паспорт (полностью, как в паспорте)',
+  'citizenship': 'Гражданство (например, Российская Федерация)',
+  'studentId': 'Номер студенческого билета',
+  'diet': 'Придерживаешься ли ты особого питания?',
+  'conditions': 'Есть ли у тебя хронические заболевания? Если да, расскажи о них подробнее.',
+  'medication': 'Принимаешь ли ты на постоянной основе какие-либо лекарства? Если да, то какие?',
+  'healthNotes': 'Если есть что-то важное о здоровье или твоём состоянии, о чём ты хочешь сообщить, напиши здесь.',
+  'minor': 'На 27 ноября тебе ещё не исполнится 18 лет?',
+  'scan': 'Подпиши заявление у родителя или законного представителя и пришли фото или PDF через бота. Оригинал привези на встречу 27.11.2026.'
+} %}
+{% set questions_input = questions_input|default({}) %}
+{% set selected_segment = segment|default(initial_segment|default('drafts')) %}
+{% if selected_segment not in segment_labels %}{% set selected_segment = 'drafts' %}{% endif %}
+{% set preview_data = preview|default({}) %}
+{% set arrival_options = arrival_options|default(['Буду', 'поменялись планы']) %}
+
+{% block scripts %}
+<script type="application/json" id="broadcast-config">{{ {
+  'segments': segment_labels,
+  'arrivalDefault': {'title': arrival_title, 'body': arrival_body},
+  'participationDefault': {'title': participation_title, 'body': participation_body},
+  'questionsDefault': questions_default
+}|tojson }}</script>
+<script type="module">
+  (function () {
+    const config = JSON.parse(document.getElementById("broadcast-config").textContent);
+    const form = document.getElementById("broadcast-form");
+    if (!form) return;
+    const segment = form.querySelector("select[name=segment]");
+    const title = form.querySelector("input[name=title]");
+    const body = form.querySelector("textarea[name=body]");
+    const url = form.querySelector("input[name=url]");
+    const countEl = document.querySelector("[data-broadcast-count]");
+    const countError = document.querySelector("[data-broadcast-error]");
+    const button = document.querySelector("[data-broadcast-review]");
+    const confirmBox = document.querySelector("[data-broadcast-confirm]");
+    const confirmText = document.querySelector("[data-broadcast-confirm-text]");
+    const descArrival = document.querySelector("[data-desc-arrival]");
+    const descDefault = document.querySelector("[data-desc-default]");
+    const arrivalSet = form.querySelector("[data-arrival-options]");
+    const registrationSet = form.querySelector("[data-registration-questions]");
+    const urlField = form.querySelector("[data-url-field]");
+    const testNote = form.querySelector("[data-test-note]");
+    const resultsBox = document.querySelector("[data-arrival-results]");
+    let previewCount = null;
+    let previewFailed = false;
+
+    const segmentValue = () => segment.value;
+    const isArrival = () => segmentValue() === "sha_arrival";
+    const isRegistration = () => segmentValue() === "sha_participation";
+    const isTest = () => segmentValue() === "sha_test";
+
+    function setArrayInputs(container, values) {
+      const list = container.querySelector("[data-list]");
+      if (!list) return;
+      list.textContent = "";
+      values.forEach((value, index) => {
+        const row = document.createElement("div");
+        row.className = "row row--nowrap";
+        row.dataset.listItem = "";
+        const label = document.createElement("label");
+        label.className = "field";
+        label.style.flex = "1";
+        const sr = document.createElement("span"); sr.className = "sr-only"; sr.textContent = `Вариант ${index + 1}`;
+        const input = document.createElement("input");
+        input.className = "input";
+        input.name = "arrivalOptions";
+        input.value = value;
+        input.maxLength = 120;
+        input.placeholder = `Вариант ${index + 1}`;
+        input.setAttribute("aria-label", `Вариант ${index + 1}`);
+        label.append(sr, input);
+        const remove = document.createElement("button");
+        remove.type = "button"; remove.className = "link"; remove.textContent = "Удалить"; remove.dataset.listRemove = "";
+        remove.setAttribute("aria-label", `Удалить вариант ${index + 1}`);
+        row.append(label, remove);
+        list.append(row);
+      });
+    }
+
+    function syncVisibility() {
+      const arrival = isArrival();
+      const registration = isRegistration();
+      const test = isTest();
+      descArrival.hidden = !arrival;
+      descDefault.hidden = arrival;
+      arrivalSet.hidden = !arrival;
+      if (arrivalSet) arrivalSet.disabled = !arrival;
+      registrationSet.hidden = !registration;
+      registrationSet?.querySelectorAll("textarea, input, select").forEach((field) => { field.disabled = !registration; });
+      urlField.hidden = registration || test || arrival;
+      testNote.hidden = !test;
+      if (url && (registration || test || arrival)) url.value = "";
+      if (resultsBox) resultsBox.hidden = !arrival;
+    }
+
+    function ready() {
+      if (previewFailed || previewCount === null || previewCount <= 0 || !title.value.trim()) return false;
+      if (isRegistration()) {
+        const fields = form.querySelectorAll("[data-registration-questions] textarea");
+        if (![...fields].every((field) => field.value.trim())) return false;
+      }
+      if (isArrival()) {
+        const values = [...form.querySelectorAll("[data-arrival-options] input[name=arrivalOptions]")].map((i) => i.value.trim());
+        if (values.length < 2 || values.some((v) => !v)) return false;
+        if (new Set(values.map((v) => v.toLowerCase())).size !== values.length) return false;
+      }
+      return true;
+    }
+
+    function syncButton() {
+      button.disabled = !ready();
+      confirmBox.hidden = true;
+    }
+
+    let previewTimer = null;
+    async function loadPreview() {
+      previewFailed = false;
+      countEl.textContent = "…";
+      countError.hidden = true;
+      const result = await fetch(`/api/admin/broadcast/preview?segment=${encodeURIComponent(segment.value)}`, { credentials: "same-origin", headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null);
+      if (!result) { previewFailed = true; previewCount = null; countEl.textContent = "—"; countError.hidden = false; syncButton(); return; }
+      previewCount = Number(result.count) || 0;
+      countEl.textContent = String(previewCount);
+      syncButton();
+    }
+
+    function loadDefaultsForSegment() {
+      const value = segment.value;
+      if (value === "sha_arrival") { title.value = config.arrivalDefault.title; body.value = config.arrivalDefault.body; }
+      else if (value === "sha_participation") { title.value = config.participationDefault.title; body.value = config.participationDefault.body; }
+      else if (value === "sha_test") { title.value = "Тест Школы Актива"; body.value = "Привет! Открой тест Школы Актива по кнопке ниже."; }
+      else if (value === "sha_message") { url.value = ""; }
+    }
+
+    segment.addEventListener("change", () => {
+      confirmBox.hidden = true;
+      loadDefaultsForSegment();
+      syncVisibility();
+      syncButton();
+      void loadPreview();
+      if (isArrival()) void loadArrivalResults();
+    });
+    ["input", "change"].forEach((type) => form.addEventListener(type, syncButton));
+
+    document.addEventListener("click", (event) => {
+      const add = event.target.closest("[data-arrival-add]");
+      if (add) {
+        const list = arrivalSet.querySelector("[data-list]");
+        if (list.children.length >= 20) return;
+        const current = [...list.querySelectorAll("input")].map((i) => i.value);
+        current.push("");
+        setArrayInputs(arrivalSet, current);
+        list.lastElementChild?.querySelector("input")?.focus();
+        return;
+      }
+      if (event.target.closest("[data-broadcast-review]")) {
+        event.preventDefault();
+        if (!ready()) return;
+        const label = config.segments[segment.value] || segment.value;
+        confirmText.textContent = `Отправить «${title.value}» — ${previewCount} получателям (${label.toLowerCase()})? Отменить рассылку после отправки нельзя.`;
+        confirmBox.hidden = false;
+        return;
+      }
+      if (event.target.closest("[data-broadcast-cancel]")) {
+        event.preventDefault();
+        confirmBox.hidden = true;
+        return;
+      }
+    });
+
+    let resultsLoaded = false;
+    async function loadArrivalResults(force = false) {
+      if (!resultsBox) return;
+      if (resultsLoaded && !force) return;
+      resultsLoaded = true;
+      const body = resultsBox.querySelector("[data-results-body]");
+      body.textContent = "Загружаем ответы…";
+      const result = await fetch("/api/admin/broadcast/arrival-results", { credentials: "same-origin", headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null);
+      body.textContent = "";
+      if (!result) { const p = document.createElement("p"); p.className = "text-danger small"; p.textContent = "Не удалось загрузить ответы."; body.append(p); return; }
+      const poll = result.poll;
+      if (!poll) { const p = document.createElement("p"); p.className = "muted small"; p.textContent = "Рассылка с подтверждением приезда ещё не отправлялась."; body.append(p); return; }
+      const when = document.querySelector("[data-results-when]");
+      if (when) when.textContent = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(poll.sentAt)) + " МСК";
+      const totals = new Map();
+      (poll.recipients || []).forEach((recipient) => totals.set(recipient.choice, (totals.get(recipient.choice) || 0) + 1));
+      const summary = document.createElement("ul");
+      summary.className = "subcard grid-2 small";
+      (poll.options || []).forEach((label, index) => { const li = document.createElement("li"); li.textContent = `${label} · ${totals.get(index) || 0}`; summary.append(li); });
+      const noAnswer = document.createElement("li"); noAnswer.textContent = `Без ответа · ${totals.get(null) || 0}`; summary.append(noAnswer);
+      body.append(summary);
+      const list = document.createElement("ul");
+      list.className = "mini-list";
+      (poll.recipients || []).forEach((recipient) => {
+        const li = document.createElement("li");
+        const name = document.createElement("span"); name.textContent = recipient.name;
+        const answer = document.createElement("span"); answer.className = "muted"; answer.textContent = recipient.choice === null || recipient.choice === undefined ? "Без ответа" : (poll.options[recipient.choice] || "");
+        li.append(name, answer);
+        list.append(li);
+      });
+      body.append(list);
+    }
+    const refresh = document.querySelector("[data-results-refresh]");
+    if (refresh) refresh.addEventListener("click", () => void loadArrivalResults(true));
+    if (resultsBox && isArrival()) void loadArrivalResults();
+
+    loadDefaultsForSegment();
+    syncVisibility();
+    syncButton();
+    void loadPreview();
+  })();
+</script>
+{% endblock %}
+{% block content %}
+<div class="page page--narrow">
+  {{ admin_nav(nav|default(none), current_path) }}
+  <div class="page-head">
+    <h1 class="font-display">Рассылки</h1>
+    <p class="page-lead" data-desc-arrival{% if selected_segment != 'sha_arrival' %} hidden{% endif %}>В Telegram к сообщению добавится кнопка «Открыть миниапп». Участник увидит этот текст и сможет выбрать один вариант ответа.</p>
+    <p class="page-lead" data-desc-default{% if selected_segment == 'sha_arrival' %} hidden{% endif %}>Уходит в колокольчик, в Telegram и в пуши — всем, кто не выключил «Важное». Ночью Telegram и пуши ждут утра.</p>
+  </div>
+
+  <form class="card" id="broadcast-form" method="post" action="/api/admin/broadcast/send" data-action="/api/admin/broadcast/send" data-success="reload" data-notice-scope>
+    <div class="field">
+      <label class="field-label" for="broadcast-segment">Кому</label>
+      <select id="broadcast-segment" class="select" name="segment" data-broadcast-segment aria-label="Кому">
+        {% for key, label in segment_labels.items() %}
+        <option value="{{ key }}"{% if key == selected_segment %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <span class="field-hint">Получат: <span data-broadcast-count>{{ preview_data.count if preview_data.count is defined else '…' }}</span></span>
+      <span class="text-danger xs" data-broadcast-error hidden>Не удалось посчитать получателей.</span>
+    </div>
+    <label class="field"><span class="field-label">Заголовок</span><input class="input" name="title" placeholder="До дедлайна анкеты — сутки" maxlength="120" required></label>
+    <label class="field"><span class="field-label">Текст — необязательно</span><textarea class="textarea" name="body" rows="4" maxlength="1500" data-null-empty></textarea></label>
+    <label class="field" data-url-field><span class="field-label">Ссылка (необязательно)</span><input class="input" name="url" value="/cabinet" placeholder="/cabinet" data-null-empty><span class="field-hint">Путь на сайте. В Telegram это кнопка «Открыть».</span></label>
+
+    <fieldset class="subcard stack stack--sm" data-arrival-options hidden>
+      <legend>Варианты ответа</legend>
+      <div class="stack stack--sm" data-list data-list-name="arrivalOptions">
+        {% for option in arrival_options %}
+        <div class="row row--nowrap" data-list-item>
+          <label class="field" style="flex:1">
+            <span class="sr-only">Вариант {{ loop.index }}</span>
+            <input class="input" name="arrivalOptions" value="{{ option }}" maxlength="120" placeholder="Вариант {{ loop.index }}" aria-label="Вариант {{ loop.index }}">
+          </label>
+          <button type="button" class="link" data-list-remove aria-label="Удалить вариант {{ loop.index }}">Удалить</button>
+        </div>
+        {% endfor %}
+      </div>
+      <button type="button" class="btn btn--ghost btn--sm" style="align-self:flex-start" data-arrival-add>Добавить вариант</button>
+      <p class="muted xs">От 2 до 20 вариантов, каждый до 120 знаков; варианты не должны повторяться.</p>
+    </fieldset>
+
+    <details class="subcard" data-registration-questions hidden>
+      <summary class="strong small" style="cursor:pointer">Вопросы анкеты участника</summary>
+      <p class="muted small" style="margin-top:0.5rem">В Telegram к приглашению будет приложено заявление для несовершеннолетних. Изменения вопросов применятся к новым приглашениям.</p>
+      <div class="stack stack--sm" style="margin-top:0.75rem">
+        {% for key, text in questions_default.items() %}
+        <label class="field"><span class="field-label small">{{ loop.index }}. Формулировка вопроса</span><textarea class="textarea" name="questions[{{ key }}]" rows="{{ 5 if key == 'consent' else 2 }}" maxlength="1500">{{ questions_input.get(key, text) }}</textarea></label>
+        {% endfor %}
+      </div>
+    </details>
+
+    <p class="muted small" data-test-note hidden>В сообщении будет кнопка «Открыть», ведущая на тест Школы Актива.</p>
+    <div data-notice></div>
+
+    <div class="inline-confirm" data-broadcast-confirm hidden>
+      <p class="small" data-broadcast-confirm-text></p>
+      <div class="row" style="max-width:22rem">
+        <button type="button" class="btn btn--ghost btn--sm" data-broadcast-cancel>Ещё проверю</button>
+        <button type="submit" class="btn btn--primary btn--sm">Отправить</button>
+      </div>
+    </div>
+    <button type="button" class="btn btn--primary" data-broadcast-review>{{ icon('megaphone', 'icon') }} Разослать</button>
+  </form>
+
+  <section class="card" data-arrival-results{% if selected_segment != 'sha_arrival' %} hidden{% endif %}>
+    <div class="row row--between">
+      <div>
+        <h2 class="strong small">Ответы на последнюю рассылку</h2>
+        <p class="muted small" data-results-when></p>
+      </div>
+      <button type="button" class="link" data-results-refresh>Обновить</button>
+    </div>
+    <div class="stack stack--sm" data-results-body><p class="muted small">Загружаем ответы…</p></div>
+  </section>
+</div>
+{% endblock %}
