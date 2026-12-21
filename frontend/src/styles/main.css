@@ -1,0 +1,253 @@
+@import "tailwindcss";
+
+/* Классы из Jinja-шаблонов (серверный HTML до монтирования островов). */
+@source "../../../app/templates";
+
+/*
+ * Шрифты брендбука, которых нет в Google Fonts. Лежат в public/fonts,
+ * переведены в woff2 из исходников. font-display: swap — текст виден сразу
+ * запасным шрифтом, а не пустым местом, пока файл грузится.
+ */
+@font-face {
+  font-family: "Konkovo";
+  src: url("/fonts/konkovo.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* В Retrogression нет цифр: числа им не набирать, выпадут в запасной шрифт. */
+@font-face {
+  font-family: "Retrogression";
+  src: url("/fonts/retrogression.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Bickham Script One";
+  src: url("/fonts/bickham-script-one.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+
+/*
+ * Self-hosted открытые шрифты брендбука (OFL): Cormorant — антиква, Inter —
+ * замена SF Pro для Android/Windows. Файлы лежат в public/fonts и раздаются
+ * с нашего домена; запросов к Google Fonts в рантайме нет.
+ */
+@font-face {
+  font-family: "Cormorant";
+  src: url("/fonts/cormorant-latin-normal.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Cormorant";
+  src: url("/fonts/cormorant-cyrillic-normal.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Cormorant";
+  src: url("/fonts/cormorant-latin-italic.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: italic;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Cormorant";
+  src: url("/fonts/cormorant-cyrillic-italic.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: italic;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-cyrillic.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+/*
+ * Токены бренда. Всё, что зависит от бренда, берётся отсюда — не из разметки.
+ *
+ * Палитра снята с образца брендбука: семь цветов, у каждого светлый оттенок.
+ * Смысловые токены (accent, danger, ok…) собраны из неё с оглядкой на
+ * контраст: мелкий текст должен читаться с запасом не меньше 4.5:1.
+ *
+ * «static» — чтобы все переменные попадали в CSS всегда. Без него Tailwind
+ * выводит только те, что встретились в классах, и var(--color-brand-red) из
+ * кода 3D-сцены или стиля компонента молча оказывается пустым.
+ */
+@theme static {
+  /* Шрифты. SF Pro по лицензии Apple на сайт не выкладывается: на
+     устройствах Apple он приходит системным через -apple-system, остальным
+     достаётся Inter — самый близкий к нему открытый шрифт. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-display: "Konkovo", "Inter", system-ui, sans-serif;
+  --font-serif: "Cormorant", Georgia, serif;
+  --font-script: "Bickham Script One", "Cormorant", Georgia, serif;
+  --font-retro: "Retrogression", "Konkovo", system-ui, sans-serif;
+
+  /* Палитра брендбука как есть. */
+  --color-brand-green: #2ce718;
+  --color-brand-green-soft: #c6ffa8;
+  --color-brand-purple: #be2aff;
+  --color-brand-purple-soft: #e9b6ff;
+  --color-brand-orange: #ff8511;
+  --color-brand-orange-soft: #ffdbac;
+  --color-brand-blue: #1c63ff;
+  --color-brand-blue-soft: #a7bfff;
+  --color-brand-yellow: #ffcc00;
+  --color-brand-yellow-soft: #fff2bb;
+  --color-brand-black: #252525;
+  --color-brand-white: #fdfdfb;
+  --color-brand-red: #f60301;
+  --color-brand-red-soft: #ffa9a8;
+
+  /* Смысловые токены интерфейса. */
+  --color-ink: #252525; /* брендовый чёрный: 15:1 на бумаге */
+  --color-ink-soft: #5c5c5c; /* второстепенный текст: 6.6:1 */
+  --color-paper: #fdfdfb; /* брендовый белый */
+  --color-card: #ffffff;
+  --color-line: #e6e6e1;
+  --color-accent: #1c63ff; /* синий — единственный из ярких, на котором белый текст читается (4.9:1) */
+  --color-accent-ink: #ffffff;
+  --color-lime: #c6ffa8; /* зелёный светлый — плашки и знак ША */
+  --color-danger: #d40000; /* брендовый красный, затемнённый до 5.4:1 для текста ошибок */
+  --color-ok: #0f7a08; /* зелёный бренда для текста слишком светлый (1.6:1) — тёмный вариант */
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  color-scheme: light;
+}
+
+body {
+  @apply bg-paper font-sans text-ink antialiased;
+}
+
+/*
+ * Полосы прокрутки — тонкие, в цветах бренда. Chrome, Firefox и Edge берут
+ * scrollbar-width/color (и тогда игнорируют ::-webkit-scrollbar), Safari —
+ * ::-webkit-scrollbar. На главной системной полосы нет: там своя, с маскотом
+ * (LandingScrollbar), а html получает класс landing.
+ */
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(37 37 37 / 0.3) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: rgb(37 37 37 / 0.25) padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(37 37 37 / 0.45);
+  }
+
+  html.landing {
+    scrollbar-width: none;
+  }
+
+  html.landing::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/*
+ * У Konkovo одно начертание. Если браузеру разрешить дорисовать «жирный»,
+ * он размажет пиксели, поэтому для пиксельных и рукописных шрифтов —
+ * только настоящие начертания.
+ */
+.font-display,
+.font-script,
+.font-retro {
+  font-synthesis: none;
+}
+
+/*
+ * Раскрывайки <details>: нативный треугольник прячем везде, свой шеврон
+ * каждая ставит сама (как плюс в Faq). Без этого — дефолтный браузер.
+ */
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::marker {
+  content: "";
+}
+
+/* Переходы между разделами кабинета мастера: коротко, без движения у тех,
+   кто включил системное уменьшение анимации. */
+@media (prefers-reduced-motion: no-preference) {
+  .staff-page-enter-active,
+  .staff-page-leave-active {
+    transition:
+      opacity 0.22s ease,
+      transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .staff-page-enter-from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  .staff-page-leave-to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/*
+ * Кнопки лендинга. Скругления на главной: кнопки и плашки — круглые,
+ * карточки — 24px. В кабинетах свои кнопки (UiButton).
+ */
+@layer components {
+  .landing-button {
+    @apply inline-flex min-h-13 items-center justify-center gap-2 rounded-full px-6 text-base font-semibold whitespace-nowrap transition;
+    @apply focus-visible:outline-accent focus-visible:outline-2 focus-visible:outline-offset-2;
+    @apply active:translate-y-px active:scale-[0.98];
+  }
+
+  /* Главная кнопка — чёрная бренда: одинаково читается на бумаге и на
+     жёлтой наклейке заявки. Синий остаётся ссылкам и кабинетам. */
+  .landing-button--primary {
+    @apply bg-ink text-paper hover:bg-[#3a3a3a];
+  }
+
+  .landing-button--ghost {
+    @apply border-ink/15 bg-card/70 text-ink hover:border-ink/40 border backdrop-blur;
+  }
+}

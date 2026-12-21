@@ -1,0 +1,308 @@
+{% extends "layouts/default.html.j2" %}
+
+{% block head_extra %}
+<meta property="og:title" content="{{ og_title }}">
+<meta property="og:description" content="{{ og_description }}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{ og_url }}">
+<meta property="og:image" content="{{ og_image }}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="{{ canonical }}">
+<script type="application/ld+json">{{ json_ld | json_script }}</script>
+{% endblock %}
+
+{% block page %}
+{#
+  Серверный HTML главной: поисковики, соцсети и режим без JS видят все
+  непустые разделы и тексты. Остров Vue заменяет содержимое этого блока
+  интерактивной версией с теми же данными из JSON ниже.
+#}
+<div id="landing-island" data-island-root="landing" class="relative overflow-x-clip">
+  <div class="absolute inset-x-0 top-0 h-4" aria-hidden="true"></div>
+  <header class="bg-paper/85 border-line fixed inset-x-0 top-0 z-30 border-b backdrop-blur-md">
+    <div class="mx-auto grid h-16 max-w-6xl grid-cols-[1fr_auto_1fr] items-center gap-4 px-4">
+      <a href="/" class="flex items-center gap-2 justify-self-start" aria-label="Школа Актива, на главную">
+        <img src="/brand/logo-sticker-short.webp" alt="" width="40" height="40" class="size-10 rounded-full">
+      </a>
+      <nav class="col-start-2 hidden items-center justify-center gap-1 lg:flex" aria-label="Разделы">
+        {% for link in links %}
+        <a href="{{ link.href }}" class="text-ink-soft hover:text-ink rounded-full px-3 py-2 text-sm font-medium">{{ link.label }}</a>
+        {% endfor %}
+      </nav>
+      <a href="{{ cta.to }}" class="landing-button landing-button--primary col-start-3 min-h-10 justify-self-end px-4 text-sm">{{ cta.label }}</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero relative isolate overflow-hidden select-none">
+      <div class="absolute inset-0 -z-10" aria-hidden="true">
+        <img src="/brand/objects/heart-pixel.webp" alt="" class="absolute top-[14%] left-[4%] h-auto w-[18vw] max-w-56 -rotate-12" loading="lazy">
+        <img src="/brand/objects/asterisk-glass.webp" alt="" class="absolute top-[16%] right-[6%] h-auto w-[15vw] max-w-48 rotate-12" loading="lazy">
+        <img src="/brand/objects/moon-glass.webp" alt="" class="absolute bottom-[12%] left-[8%] h-auto w-[13vw] max-w-40 rotate-6" loading="lazy">
+        <img src="/brand/objects/lightning-glass.webp" alt="" class="absolute right-[10%] bottom-[14%] h-auto w-[9vw] max-w-28 -rotate-6" loading="lazy">
+      </div>
+      <div class="mx-auto flex min-h-[100svh] max-w-6xl flex-col items-center justify-center gap-6 px-4 pt-24 pb-16 text-center">
+        <h1 class="wordmark pointer-events-none flex flex-col items-center select-none" aria-label="Школа Актива 2026">
+          <span aria-hidden="true" class="font-display mt-[0.12em] text-[clamp(64px,17vw,200px)] leading-[0.9]">
+            {% for letter in "ШКОЛА" %}<span class="letter">{{ letter }}</span>{% endfor %}
+          </span>
+          <span aria-hidden="true" class="script font-script -mt-[0.62em] pl-[0.5em] text-[clamp(58px,14vw,168px)] leading-[1.15]">актива</span>
+          <span aria-hidden="true" class="year font-script -mt-[0.55em] text-[clamp(30px,5.5vw,64px)] leading-none">2026</span>
+        </h1>
+        <p class="text-ink-soft max-w-[34ch] text-lg text-pretty select-text sm:text-xl">{{ content.hero.tagline }}</p>
+        <div class="panel border-ink bg-brand-yellow text-ink flex flex-col items-center gap-4 rounded-3xl border-[3px] px-5 py-5 shadow-[6px_6px_0_#252525] select-text sm:flex-row sm:gap-6 sm:px-6 sm:py-5">
+          <div class="flex flex-col items-center gap-1 text-center sm:items-start sm:text-left">
+            <p class="flex items-center gap-2 text-lg font-semibold">
+              {% if cta.live %}<span class="live bg-ok size-2.5 rounded-full" aria-hidden="true"></span>{% endif %}
+              {{ cta.status }}
+            </p>
+            {% if days_left and cta.live %}<p class="text-ink/75 text-sm">{{ days_left }}</p>{% endif %}
+          </div>
+          <a href="{{ cta.to }}" class="landing-button landing-button--primary shrink-0">{{ cta.label }} <span aria-hidden="true">→</span></a>
+        </div>
+        <a href="#otbor" class="text-ink-soft hover:text-ink text-sm font-medium underline-offset-4 hover:underline">Как проходит отбор</a>
+      </div>
+    </section>
+
+    <div class="relative z-10 -my-6 overflow-hidden py-6" aria-hidden="true">
+      <div class="bg-ink text-paper -mx-4 -rotate-2 py-3">
+        <div class="flex w-max">
+          {% for word in ["анкета", "домашнее задание", "собеседование", "школа актива 2026"] %}
+          <span class="font-display px-6 text-2xl whitespace-nowrap uppercase sm:text-3xl">{{ word }}</span>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    {% if content.about.text or content.about.points %}
+    <section id="o-shkole" class="mx-auto max-w-6xl scroll-mt-20 px-4 py-24 sm:py-32">
+      <div class="grid gap-14 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:items-start">
+        <div class="flex flex-col gap-8">
+          <h2 class="font-display text-4xl sm:text-5xl">{{ content.about.title }}</h2>
+          <div class="flex flex-col gap-6 text-2xl leading-snug font-medium sm:text-[2rem]">
+            {% for paragraph in about_paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
+          </div>
+        </div>
+        {% if about_points %}
+        <ul class="flex flex-col gap-5 lg:pt-28">
+          {% for point in about_points %}
+          <li class="relative rounded-3xl px-6 py-5 pr-24 text-lg font-semibold shadow-[0_10px_30px_-18px_rgb(37_37_37/0.6)] {{ point.tone }} {{ point.turn }}">
+            {{ point.text }}
+            <img src="/brand/mascots/{{ point.mascot }}.webp" alt="" class="absolute -top-5 -right-3 h-20 w-auto" loading="lazy">
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% if visible_stages %}
+    <section id="otbor" class="mx-auto max-w-6xl scroll-mt-20 px-4 py-24 sm:py-32">
+      <h2 class="font-display text-4xl sm:text-5xl">{{ content.selection.title }}</h2>
+      {% if content.selection.intro %}<p class="text-ink-soft mt-4 max-w-[60ch] text-lg">{{ content.selection.intro }}</p>{% endif %}
+      <ol class="mt-12 flex flex-col gap-6">
+        {% for stage in visible_stages %}
+        <li class="relative">
+          <article class="stage-card border-ink/10 relative grid min-h-[20rem] gap-6 overflow-hidden rounded-3xl border p-6 sm:min-h-[24rem] sm:grid-cols-[minmax(0,1fr)_auto] sm:p-10 {{ stage.tone }}">
+            <div class="relative z-10 flex flex-col items-start">
+              <span class="rounded-full px-3 py-1 text-sm font-semibold {{ stage.state_class }}">{{ stage.state_label }}</span>
+              <h3 class="font-display mt-5 text-[clamp(1.75rem,7.5vw,2.25rem)] leading-none sm:text-6xl">{{ stage.title }}</h3>
+              <p class="mt-3 text-lg font-semibold">{{ stage.dates }}</p>
+              {% if stage.description %}<p class="text-ink/80 mt-4 max-w-[46ch] text-lg">{{ stage.description }}</p>{% endif %}
+              {% if stage.show_cta %}<a href="{{ cta.to }}" class="landing-button landing-button--primary mt-6">{{ cta.label }}</a>{% endif %}
+            </div>
+            <img src="/brand/objects/{{ stage.object }}.webp" alt="" class="pointer-events-none absolute top-5 right-5 w-16 mix-blend-multiply sm:static sm:w-56 sm:self-center" loading="lazy">
+          </article>
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+    {% endif %}
+
+    <section class="relative overflow-hidden px-4 py-20 sm:py-28" aria-label="Школа Актива 2026">
+      <div class="mx-auto grid max-w-4xl grid-cols-3 items-center justify-items-center gap-4 sm:grid-cols-5">
+        {% for sticker in stickers %}
+        <img src="/brand/stickers/{{ sticker }}.webp" alt="{{ 'Логотип Школы Актива 2026' if sticker == 'logo' else '' }}" class="block h-auto w-full" loading="lazy">
+        {% endfor %}
+      </div>
+    </section>
+
+    {% if content.program["items"] %}
+    <section id="programma" class="mx-auto max-w-6xl scroll-mt-20 px-4 py-24 sm:py-32">
+      <h2 class="font-display text-4xl sm:text-5xl">{{ content.program.title }}</h2>
+      <p class="text-ink-soft mt-3">Нажми на карточку — расскажем подробнее.</p>
+      <div class="mt-10 grid gap-5 md:grid-cols-2">
+        {% for item in content.program["items"] %}
+        <article class="border-ink/10 bg-paper flex min-h-52 flex-col justify-between gap-4 rounded-3xl border p-5 sm:p-7">
+          <h3 class="font-display text-2xl leading-tight">{{ item.title }}</h3>
+          {% if item.text %}<p class="text-ink-soft text-lg leading-snug">{{ item.text }}</p>{% endif %}
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% if people_items %}
+    <section id="lyudi" class="bg-ink text-paper relative isolate scroll-mt-20 overflow-hidden py-24 sm:py-32">
+      <img src="/brand/textures/tiles.webp" alt="" class="absolute inset-0 -z-10 size-full object-cover opacity-25" loading="lazy">
+      <div class="mx-auto max-w-6xl px-4">
+        <h2 class="font-display text-4xl sm:text-6xl">{{ content.people.title }}</h2>
+      </div>
+      <div class="mt-12 flex gap-4 overflow-x-auto px-4 pb-4">
+        {% for person in people_items %}
+        <article class="border-paper/10 w-60 shrink-0 overflow-hidden rounded-3xl border bg-[#2f2f2f] sm:w-72">
+          <div class="aspect-[4/5]">
+            {% if person.photos %}
+            <img src="/media/site/{{ person.photos[0].id }}/960.webp" alt="{{ person.photos[0].alt }}" class="size-full object-cover" loading="lazy">
+            {% else %}
+            <div class="grid size-full place-items-center {{ person.tone }}">
+              <img src="/brand/mascots/{{ person.mascot }}.webp" alt="" class="w-3/5" loading="lazy">
+            </div>
+            {% endif %}
+          </div>
+          <div class="flex flex-col gap-1 p-5">
+            <p class="font-display text-xl leading-tight">{{ person.name }}</p>
+            {% if person.role %}<p class="text-paper/70 text-sm">{{ person.role }}</p>{% endif %}
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% if history_items %}
+    <section id="istoriya" class="mx-auto max-w-6xl scroll-mt-20 px-4 py-24 sm:py-32">
+      <h2 class="font-display text-4xl sm:text-5xl">{{ content.history.title }}</h2>
+      <ol class="mt-12 flex flex-col gap-10">
+        {% for item in history_items %}
+        <li class="event grid gap-3 border-l-2 border-brand-blue pl-6">
+          <p class="font-display text-brand-blue text-5xl leading-none sm:text-6xl">{{ item.year }}</p>
+          {% if item.title %}<h3 class="text-2xl font-semibold">{{ item.title }}</h3>{% endif %}
+          {% if item.text %}<p class="text-ink-soft text-lg">{{ item.text }}</p>{% endif %}
+          {% if item.photo %}
+          <img src="/media/site/{{ item.photo.id }}/960.webp" alt="{{ item.photo.alt }}" class="aspect-[4/3] w-full max-w-xl rounded-2xl object-cover" loading="lazy">
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+    {% endif %}
+
+    {% if content.venue.place or content.venue.dates or content.venue.text or content.venue.photos %}
+    <section id="mesto" class="mx-auto max-w-6xl scroll-mt-20 px-4 py-24 sm:py-32">
+      <div class="bg-ink text-paper grid overflow-hidden rounded-3xl md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+        <div class="flex flex-col gap-8 p-8 sm:p-12">
+          <h2 class="font-display text-4xl sm:text-5xl">{{ content.venue.title }}</h2>
+          <dl class="flex flex-col gap-6">
+            {% if content.venue.place %}
+            <div class="flex flex-col gap-1">
+              <dt class="text-paper/60 text-sm">Место</dt>
+              <dd class="text-2xl font-semibold sm:text-4xl">{{ content.venue.place }}</dd>
+            </div>
+            {% endif %}
+            {% if content.venue.dates %}
+            <div class="flex flex-col gap-1">
+              <dt class="text-paper/60 text-sm">Даты</dt>
+              <dd class="text-2xl font-semibold sm:text-4xl">{{ content.venue.dates }}</dd>
+            </div>
+            {% endif %}
+          </dl>
+          {% if content.venue.text %}<p class="text-paper/80 max-w-[48ch] text-lg">{{ content.venue.text }}</p>{% endif %}
+        </div>
+        {% if content.venue.photos %}
+        <div class="relative min-h-72 sm:min-h-96">
+          <img src="/media/site/{{ content.venue.photos[0].id }}/960.webp" alt="{{ content.venue.photos[0].alt }}" class="absolute inset-0 size-full object-cover" loading="lazy">
+        </div>
+        {% else %}
+        <div class="relative min-h-64 overflow-hidden" aria-hidden="true">
+          <img src="/brand/textures/tiles.webp" alt="" class="absolute inset-0 size-full object-cover" loading="lazy">
+          <img src="/brand/objects/heart-pixel.webp" alt="" class="absolute top-[14%] left-[16%] w-28 sm:w-36" loading="lazy">
+          <img src="/brand/objects/asterisk-glass.webp" alt="" class="absolute right-[12%] bottom-[16%] w-24 sm:w-32" loading="lazy">
+        </div>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% if content.faq["items"] %}
+    <section id="voprosy" class="mx-auto grid max-w-6xl scroll-mt-20 gap-10 px-4 py-24 sm:py-32 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]">
+      <div class="flex flex-col gap-4 self-start lg:sticky lg:top-24">
+        <h2 class="font-display text-4xl sm:text-5xl">{{ content.faq.title }}</h2>
+        <p class="text-ink-soft text-lg">Не нашёл ответ? Напиши организаторам в разделе «Сообщения» в кабинете.</p>
+        <img src="/brand/mascots/blue-b.webp" alt="" class="mt-4 hidden w-40 lg:block" loading="lazy">
+      </div>
+      <div class="border-ink/10 divide-ink/10 divide-y border-y">
+        {% for item in content.faq["items"] %}
+        <details class="group py-5"{% if loop.first %} open{% endif %}>
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-lg font-semibold sm:text-xl">
+            {{ item.question }}
+            <span class="border-ink/15 group-open:bg-ink group-open:text-paper grid size-9 shrink-0 place-items-center rounded-full border transition-colors" aria-hidden="true">+</span>
+          </summary>
+          <div class="answer overflow-hidden">
+            <p class="text-ink-soft max-w-[62ch] pt-3 text-lg">{{ item.answer }}</p>
+          </div>
+        </details>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="relative overflow-hidden py-24 sm:py-32">
+      <div class="relative mx-auto flex max-w-3xl flex-col items-center gap-8 px-4 text-center">
+        <div class="relative">
+          <img src="/brand/logo-sticker.webp" alt="Логотип Школы Актива 2026" width="320" height="320" class="sticker-logo size-56 rounded-full shadow-[0_24px_60px_-24px_rgb(37_37_37/0.55)] sm:size-80" loading="lazy">
+          {% for mascot in final_mascots %}
+          <span class="absolute {{ mascot.place }}">
+            <img src="/brand/mascots/{{ mascot.name }}.webp" alt="" class="w-full" loading="lazy">
+          </span>
+          {% endfor %}
+        </div>
+        <h2 class="font-display text-4xl sm:text-6xl">{{ finale_copy.title }}</h2>
+        <p class="text-ink-soft max-w-[40ch] text-lg sm:text-xl">{{ finale_copy.text }}</p>
+        <div class="panel border-ink bg-brand-yellow text-ink flex flex-col items-center gap-4 rounded-3xl border-[3px] px-5 py-5 shadow-[6px_6px_0_#252525] select-text sm:flex-row sm:gap-6 sm:px-6 sm:py-4">
+          <div class="flex flex-col items-center gap-1 text-center sm:items-start sm:text-left">
+            <p class="flex items-center gap-2 text-base font-semibold">
+              {% if cta.live %}<span class="live bg-ok size-2.5 rounded-full" aria-hidden="true"></span>{% endif %}
+              {{ cta.status }}
+            </p>
+            {% if days_left and cta.live %}<p class="text-ink/75 text-sm">{{ days_left }}</p>{% endif %}
+          </div>
+          <a href="{{ cta.to }}" class="landing-button landing-button--primary shrink-0">{{ cta.label }} <span aria-hidden="true">→</span></a>
+        </div>
+        {% if application_state == "closed" and content.contacts.telegram %}
+        <a href="{{ content.contacts.telegram }}" target="_blank" rel="noopener" class="landing-button landing-button--ghost">Telegram-канал</a>
+        {% endif %}
+      </div>
+    </section>
+  </main>
+
+  <footer class="bg-ink text-paper">
+    <div class="mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+      <div class="flex flex-col gap-3">
+        <img src="/brand/logo-sticker-short.webp" alt="" width="56" height="56" class="size-14 rounded-full" loading="lazy">
+        <p class="font-display text-2xl">Школа Актива {{ year }}</p>
+      </div>
+      {% if content.contacts.telegram or content.contacts.vk or content.contacts.email %}
+      <nav class="flex flex-col gap-2" aria-label="Контакты">
+        <p class="text-paper/60 text-sm">Связаться</p>
+        {% if content.contacts.telegram %}<a href="{{ content.contacts.telegram }}" target="_blank" rel="noopener" class="inline-flex items-center gap-2 hover:underline">Telegram-канал</a>{% endif %}
+        {% if content.contacts.vk %}<a href="{{ content.contacts.vk }}" target="_blank" rel="noopener" class="inline-flex items-center gap-2 hover:underline">ВКонтакте</a>{% endif %}
+        {% if content.contacts.email %}<a href="mailto:{{ content.contacts.email }}" class="hover:underline">{{ content.contacts.email }}</a>{% endif %}
+      </nav>
+      {% endif %}
+      <nav class="flex flex-col gap-2" aria-label="Кабинеты">
+        <p class="text-paper/60 text-sm">Кабинет</p>
+        <a href="/login" class="hover:underline">Войти в кабинет</a>
+      </nav>
+    </div>
+  </footer>
+</div>
+
+<script type="application/json" id="island-props-landing" data-island-props="landing">{{ landing_props | json_script }}</script>
+{% endblock %}
+
+{% block page_scripts %}{{ vite_entry("landing") }}{% endblock %}

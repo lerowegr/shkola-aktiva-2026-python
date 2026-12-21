@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ru"{% if html_class %} class="{{ html_class }}"{% endif %}>
+  <head>
+    {% include "partials/head.html.j2" %}
+    {% block head_extra %}{% endblock %}
+  </head>
+  <body class="{% block body_class %}{% endblock %}">
+    <script type="application/json" id="app-config">{{ app_config | json_script }}</script>
+    {% block content %}{% endblock %}
+    <div data-island-root="UpdateBar"></div>
+    <div data-island-root="DemoBar"></div>
+    {% block scripts %}
+    {{ vite_entry("pwa") }}
+    {{ vite_entry("telegram") }}
+    {% block page_scripts %}{{ vite_entry("shared") }}{% endblock %}
+    {% endblock %}
+  </body>
+</html>
