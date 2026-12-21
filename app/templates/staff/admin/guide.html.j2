@@ -1,0 +1,55 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Сценарий собеса" %}
+{% set current_path = current_path|default('/staff/admin/guide') %}
+{% from "staff/_ui.html.j2" import icon, admin_nav, notice_slot %}
+{% block page_id %}staff-admin-guide{% endblock %}
+{% block content %}
+{% set payload = data|default({}) %}
+{% set questions = payload.questions|default([]) %}
+{% macro guide_form(question, form_id) %}
+<form class="editor-panel" id="{{ form_id }}" method="post" action="/api/admin/interview-guide/save" data-action="/api/admin/interview-guide/save" data-success="reload" data-notice-scope hidden>
+  {% if question %}<input type="hidden" name="id" value="{{ question.id }}">{% endif %}
+  <h2 class="card-title card-title--sm">{{ 'Новый вопрос' if not question else 'Править вопрос' }}</h2>
+  <label class="field"><span class="field-label">Блок</span><input class="input" name="block" value="{{ question.block if question else '' }}" required></label>
+  <label class="field"><span class="field-label">Текст вопроса</span><textarea class="textarea" name="text" rows="4" required>{{ question.text if question else '' }}</textarea></label>
+  <label class="check"><input type="checkbox" name="intro" value="1" class="check-input" data-type="bool"{% if question and question.intro %} checked{% endif %}><span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span><span class="check-label">Вводная (читается без ячеек)</span></label>
+  <div data-notice></div>
+  <div class="row"><button type="submit" class="btn btn--primary btn--sm">Сохранить</button><button type="button" class="btn btn--ghost btn--sm" data-reveal-close="#{{ form_id }}">Отмена</button></div>
+</form>
+{% endmacro %}
+<div class="page page--narrow">
+  {{ admin_nav(nav|default(none), current_path) }}
+  <div class="row row--between">
+    <h1 class="card-title">Сценарий собеса</h1>
+    <button type="button" class="btn btn--primary btn--sm" data-reveal-target="#guide-form-new" aria-expanded="false">{{ icon('plus', 'icon') }} Вопрос</button>
+  </div>
+  <p class="muted small">Блоки и вопросы из таблицы «Портрет участника». Вводная читается без ячеек, остальное — с комментариями мастеров.</p>
+  <div data-notice></div>
+  <ul class="stack stack--sm">
+    {% for question in questions %}
+    {% set notes_count = question._count.notes if question._count else 0 %}
+    <li class="stack stack--sm">
+      <div class="card" style="flex-direction:row;align-items:center;gap:0.5rem;padding:0.75rem">
+        <span class="muted small num" style="width:1.5rem">{{ loop.index }}</span>
+        <span class="min-w-0" style="flex:1">
+          <span class="strong small block truncate">{{ question.block }}{% if question.intro %} · вводная{% endif %}</span>
+          <span class="muted small block truncate">{{ question.text }}</span>
+        </span>
+        <button type="button" class="icon-btn" aria-label="Выше" data-post-url="/api/admin/interview-guide/move" data-post-body='{{ {"id": question.id, "dir": "up"}|tojson }}'{% if loop.first %} disabled{% endif %}>{{ icon('arrow-up', 'icon') }}</button>
+        <button type="button" class="icon-btn" aria-label="Ниже" data-post-url="/api/admin/interview-guide/move" data-post-body='{{ {"id": question.id, "dir": "down"}|tojson }}'{% if loop.last %} disabled{% endif %}>{{ icon('arrow-down', 'icon') }}</button>
+        <button type="button" class="icon-btn" aria-label="Править" data-reveal-target="#guide-form-{{ question.id }}" aria-expanded="false">{{ icon('pencil', 'icon') }}</button>
+        {% if notes_count == 0 %}
+        <button type="button" class="icon-btn is-danger" aria-label="Удалить" data-post-url="/api/admin/interview-guide/delete" data-post-body='{{ {"id": question.id}|tojson }}' data-post-confirm="Удалить вопрос сценария?">{{ icon('trash', 'icon') }}</button>
+        {% endif %}
+      </div>
+      {{ guide_form(question, 'guide-form-' ~ question.id) }}
+    </li>
+    {% else %}
+    <li class="empty-state">Вопросов сценария пока нет.</li>
+    {% endfor %}
+  </ul>
+  <div class="card">
+    {{ guide_form(none, 'guide-form-new') }}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,299 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Анкета и оценка" %}
+{% set current_path = current_path|default('/staff/admin/forms') %}
+{% from "staff/_ui.html.j2" import icon, admin_nav, notice_slot %}
+{% block page_id %}staff-admin-forms{% endblock %}
+{% block scripts %}
+<script type="module">
+  (function () {
+    document.querySelectorAll("[data-question-form]").forEach((form) => {
+      const typeSelect = form.querySelector("select[name=type]");
+      const optionsField = form.querySelector("textarea[name=options]");
+      const formatField = form.querySelector("select[name=format]");
+      if (!typeSelect || !optionsField) return;
+      const sync = () => {
+        const choice = ["SINGLE_CHOICE", "MULTI_CHOICE"].includes(typeSelect.value);
+        optionsField.disabled = !choice;
+        if (formatField && !formatField.dataset.locked) formatField.disabled = !(typeSelect.value === "SHORT_TEXT");
+      };
+      typeSelect.addEventListener("change", sync);
+      sync();
+    });
+    document.querySelectorAll("[data-max-score]").forEach((input) => {
+      const form = input.closest("form");
+      const sync = () => {
+        const max = Math.max(1, Math.min(10, Number(input.value) || 4));
+        form.querySelectorAll("[data-level-row]").forEach((row) => {
+          const score = Number(row.dataset.levelRow);
+          const show = score <= max;
+          row.hidden = !show;
+          row.querySelectorAll("input, textarea").forEach((field) => { field.disabled = !show; });
+        });
+      };
+      input.addEventListener("input", sync);
+      sync();
+    });
+  })();
+</script>
+{% endblock %}
+{% block content %}
+{% set editor = data|default({}) %}
+{% set sections = editor.sections|default([]) %}
+{% set questions = editor.questions|default([]) %}
+{% set criteria = editor.criteria|default([]) %}
+{% set markers = editor.markers|default([]) %}
+{% set section_titles = sections|map(attribute='title')|list %}
+{% set tabs = [{'key': 'form', 'label': 'Анкета'}, {'key': 'APPLICATION', 'label': 'Оценка анкеты'}, {'key': 'HOMEWORK', 'label': 'Оценка ДЗ'}, {'key': 'ASSESSMENT', 'label': 'Оценка ЦО'}, {'key': 'INTERVIEW', 'label': 'Оценка собеседования'}] %}
+{% set type_labels = {'SHORT_TEXT': 'строка', 'LONG_TEXT': 'развёрнутый', 'SINGLE_CHOICE': 'один вариант', 'MULTI_CHOICE': 'несколько', 'URL': 'ссылка'} %}
+{% set format_labels = {'DIGITS': 'цифры', 'GROUP': 'группа', 'PHONE': 'телефон', 'VK': 'ВК', 'TELEGRAM': 'Telegram'} %}
+{% set type_options = [('SHORT_TEXT','Строка'),('LONG_TEXT','Развёрнутый ответ'),('SINGLE_CHOICE','Один вариант'),('MULTI_CHOICE','Несколько вариантов'),('URL','Ссылка')] %}
+{% set format_options = [('','Любой текст'),('DIGITS','Только цифры'),('GROUP','Номер группы — Ю26-3В или ТЦБМ23-2'),('PHONE','Телефон — +7 (XXX) XXX-XX-XX'),('VK','ВКонтакте — ссылка на vk.ru'),('TELEGRAM','Telegram — @ник')] %}
+{% set active_tab = tab|default('form') %}
+{% set groups = [] %}
+{% set ns_num = namespace(n=0) %}
+{% for section in sections %}
+  {% set items = [] %}
+  {% for question in questions if question.section == section.title %}
+    {% set ns_num.n = ns_num.n + 1 %}
+    {% set _ = items.append({'question': question, 'number': ns_num.n}) %}
+  {% endfor %}
+  {% set _ = groups.append({'section': section, 'items': items}) %}
+{% endfor %}
+{% set orphans = [] %}
+{% for question in questions if question.section not in section_titles %}
+  {% set ns_num.n = ns_num.n + 1 %}
+  {% set _ = orphans.append({'question': question, 'number': ns_num.n}) %}
+{% endfor %}
+{% if orphans %}{% set _ = groups.append({'section': {'id': '', 'title': 'Без раздела', 'description': none, 'homework': false}, 'items': orphans}) %}{% endif %}
+
+{% macro section_form(section, form_id) %}
+<form class="stack" id="{{ form_id }}" method="post" action="/api/admin/forms/section" data-action="/api/admin/forms/section" data-success="reload" data-notice-scope hidden>
+  {% if section and section.id %}<input type="hidden" name="id" value="{{ section.id }}">{% endif %}
+  <label class="field"><span class="field-label">Название раздела — заголовок шага</span><input class="input" name="title" value="{{ section.title if section else '' }}" placeholder="Например, Контактная информация" required></label>
+  <label class="field"><span class="field-label">Описание — кандидат видит его над вопросами раздела</span><textarea class="textarea" name="description" rows="3" maxlength="1000" placeholder="Зачем этот раздел и как отвечать. Можно оставить пустым.">{{ section.description|default('') if section else '' }}</textarea></label>
+  <label class="check"><input type="checkbox" name="homework" value="1" class="check-input" data-type="bool"{% if section and section.homework %} checked{% endif %}><span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span><span class="check-label">Это домашнее задание — ответы раздела (ссылки на работы) уходят мастеру на проверку ДЗ</span></label>
+  <div data-notice></div>
+  <div class="row"><button type="button" class="btn btn--ghost btn--sm" data-reveal-close="#{{ form_id }}">Отмена</button><button type="submit" class="btn btn--primary btn--sm">Сохранить</button></div>
+</form>
+{% endmacro %}
+
+{% macro question_form(question, form_id, default_section='') %}
+{% set q = question %}
+<form class="stack subcard" id="{{ form_id }}" method="post" action="/api/admin/forms/question" data-action="/api/admin/forms/question" data-success="reload" data-notice-scope data-question-form hidden>
+  {% if q and q.id %}<input type="hidden" name="id" value="{{ q.id }}">{% endif %}
+  <label class="field"><span class="field-label">Вопрос</span><input class="input" name="label" value="{{ q.label if q else '' }}" required></label>
+  <label class="field"><span class="field-label">Подсказка или текст задания — необязательно</span><textarea class="textarea" name="help" rows="3" maxlength="5000">{{ q.help|default('') if q else '' }}</textarea><span class="field-hint">Переписку можно показать как чат: строки «[чат]» и «[/чат]», внутри — «Имя: сообщение». Строка «# …» — заголовок.</span></label>
+  <div class="form-grid form-grid--2">
+    <label class="field"><span class="field-label">Раздел</span>
+      <select class="select" name="section" required>
+        {% set current_section = q.section if q else default_section %}
+        {% for title in section_titles %}<option value="{{ title }}"{% if title == current_section %} selected{% endif %}>{{ title }}</option>{% endfor %}
+        {% if current_section and current_section not in section_titles %}<option value="{{ current_section }}" selected>{{ current_section }}</option>{% endif %}
+      </select>
+    </label>
+    <div class="field">
+      <label class="field-label" for="type-{{ form_id }}">Вид ответа</label>
+      <select class="select" id="type-{{ form_id }}" name="type"{% if q and q.answers %} disabled{% endif %}>
+        {% for value, label in type_options %}<option value="{{ value }}"{% if q and q.type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      {% if q and q.answers %}<input type="hidden" name="type" value="{{ q.type }}"><span class="field-hint">На вопрос уже отвечали — вид не меняется.</span>{% endif %}
+    </div>
+  </div>
+  <label class="field"><span class="field-label">Варианты — каждый с новой строки (для выбора)</span><textarea class="textarea" name="options" rows="4" data-type="lines">{{ (q.options|join('\n')) if q else '' }}</textarea></label>
+  <label class="field"><span class="field-label">Формат ответа строки</span>
+    <select class="select" name="format" data-null-empty{% if q and q.answers %} disabled data-locked="1"{% endif %}>
+      {% for value, label in format_options %}<option value="{{ value }}"{% if q and (q.format or '') == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    {% if q and q.answers %}<input type="hidden" name="format" value="{{ q.format or '' }}" data-null-empty>{% endif %}
+  </label>
+  <div class="form-grid form-grid--2">
+    <label class="field"><span class="field-label">Не короче, знаков — пусто, если неважно</span><input class="input" name="minLength" data-type="number-optional" inputmode="numeric" value="{{ q.minLength if q and q.minLength else '' }}"></label>
+    <label class="field"><span class="field-label">Не длиннее, знаков</span><input class="input" name="maxLength" data-type="number-optional" inputmode="numeric" value="{{ q.maxLength if q and q.maxLength else '' }}"></label>
+  </div>
+  <label class="check"><input type="checkbox" name="required" value="1" class="check-input" data-type="bool"{% if not q or q.required %} checked{% endif %}><span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span><span class="check-label">Обязательный вопрос</span></label>
+  <div data-notice></div>
+  <div class="row"><button type="button" class="btn btn--ghost btn--sm" data-reveal-close="#{{ form_id }}">Отмена</button><button type="submit" class="btn btn--primary btn--sm">Сохранить</button></div>
+</form>
+{% endmacro %}
+
+{% macro criterion_form(criterion, stage, form_id) %}
+{% set c = criterion %}
+<form class="stack subcard" id="{{ form_id }}" method="post" action="/api/admin/forms/criterion" data-action="/api/admin/forms/criterion" data-success="reload" data-notice-scope hidden>
+  {% if c and c.id %}<input type="hidden" name="id" value="{{ c.id }}">{% endif %}
+  <input type="hidden" name="stage" value="{{ stage }}">
+  <div class="form-grid form-grid--3">
+    <label class="field"><span class="field-label">Критерий</span><input class="input" name="title" value="{{ c.title if c else '' }}" required></label>
+    <label class="field"><span class="field-label">Пометка — например «Сквозная»</span><input class="input" name="badge" value="{{ c.badge|default('') if c else '' }}"></label>
+    <label class="field"><span class="field-label">Баллы от 0 до</span><input class="input" type="number" name="maxScore" min="1" max="10" value="{{ c.maxScore if c else 4 }}" data-max-score data-type="number" required></label>
+  </div>
+  <label class="field"><span class="field-label">Что это за характеристика — эксперт увидит при оценке, необязательно</span><textarea class="textarea" name="description" rows="2" maxlength="1000">{{ c.description|default('') if c else '' }}</textarea></label>
+  <label class="field"><span class="field-label">Индикаторы — общий список, по строке на пункт; эксперт видит его один раз над баллами</span><textarea class="textarea" name="indicators" rows="3" maxlength="3000" placeholder="1) Кандидат…&#10;2) Кандидат…">{{ c.indicators|default('') if c else '' }}</textarea></label>
+  <label class="field"><span class="field-label">Примерные вопросы или наполнение ответа — эксперт откроет их под спойлером</span><textarea class="textarea" name="examples" rows="3" maxlength="5000">{{ c.examples|default('') if c else '' }}</textarea></label>
+  <fieldset class="stack stack--sm">
+    <legend>Что значит балл — коротко, со ссылкой на индикаторы</legend>
+    <p class="muted xs">Ставить можно только расписанные баллы: заполнены 0, 2 и 4 — у эксперта будут кнопки 0, 2, 4. Ничего не заполнено — любой балл от 0 до максимума.</p>
+    {% set initial_levels = {} %}
+    {% if c %}{% for level in c.levels|default([]) %}{% set _ = initial_levels.update({level.score: level.text}) %}{% endfor %}{% endif %}
+    {% for score in range(11) %}
+    {% set max_score = c.maxScore if c else 4 %}
+    <div class="row row--nowrap" data-level-row="{{ score }}"{% if score > max_score %} hidden{% endif %}>
+      <span class="text-accent strong small" style="width:1rem">{{ score }}</span>
+      <input type="hidden" name="levels[{{ score }}][score]" value="{{ score }}" data-type="number"{% if score > max_score %} disabled{% endif %}>
+      <textarea class="textarea" style="min-height:2.75rem" name="levels[{{ score }}][text]" rows="1" maxlength="1500"{% if score > max_score %} disabled{% endif %}>{{ initial_levels.get(score, '') }}</textarea>
+    </div>
+    {% endfor %}
+  </fieldset>
+  <div data-notice></div>
+  <div class="row"><button type="button" class="btn btn--ghost btn--sm" data-reveal-close="#{{ form_id }}">Отмена</button><button type="submit" class="btn btn--primary btn--sm">Сохранить</button></div>
+</form>
+{% endmacro %}
+
+{% macro marker_form(marker, stage, form_id) %}
+<form class="stack subcard" id="{{ form_id }}" method="post" action="/api/admin/forms/marker" data-action="/api/admin/forms/marker" data-success="reload" data-notice-scope hidden>
+  {% if marker and marker.id %}<input type="hidden" name="id" value="{{ marker.id }}">{% endif %}
+  <input type="hidden" name="stage" value="{{ stage }}">
+  <label class="field"><span class="field-label">Маркер</span><input class="input" name="title" value="{{ marker.title if marker else '' }}" required></label>
+  <label class="field"><span class="field-label">Пример, что сюда писать</span><input class="input" name="example" value="{{ marker.example|default('') if marker else '' }}" data-null-empty></label>
+  <div data-notice></div>
+  <div class="row"><button type="button" class="btn btn--ghost btn--sm" data-reveal-close="#{{ form_id }}">Отмена</button><button type="submit" class="btn btn--primary btn--sm">Сохранить</button></div>
+</form>
+{% endmacro %}
+
+<div class="page page--mid">
+  {{ admin_nav(nav|default(none), current_path) }}
+  <div class="page-head">
+    <h1 class="font-display">Анкета и оценка</h1>
+    <p class="page-lead">Переформулировать можно всегда. Удалить вопрос с ответами или критерий с баллами нельзя — пропали бы данные.</p>
+  </div>
+  <div data-notice></div>
+
+  <div class="tablist" role="tablist" data-tabs aria-label="Разделы редактора">
+    {% for item in tabs %}
+    <button type="button" class="tab" role="tab" data-tab="{{ item.key }}" aria-selected="{{ 'true' if active_tab == item.key else 'false' }}">{{ item.label }}</button>
+    {% endfor %}
+  </div>
+
+  <div data-tab-panel="form"{% if active_tab != 'form' %} hidden{% endif %} class="stack stack--lg">
+    <div class="row row--between">
+      <p class="muted small">Каждый раздел — отдельный шаг анкеты: кандидат заполняет его и жмёт «Далее».</p>
+      <a class="link" href="/staff/admin/forms-preview">Посмотреть как кандидат →</a>
+    </div>
+    {% for group in groups %}
+    <article class="card card--flush">
+      <header style="background:color-mix(in srgb, var(--color-paper) 60%, transparent);border-bottom:1px solid var(--color-line);padding:0.85rem 1rem">
+        <div class="row row--between" style="align-items:flex-start">
+          <div class="min-w-0" style="flex:1">
+            <p class="muted xs strong">Шаг {{ loop.index }}</p>
+            <h2 class="font-display" style="font-size:1.25rem">{{ group.section.title }}{% if group.section.homework %} <span class="tag" style="background:var(--color-brand-yellow-soft);color:#5c4500;font-family:var(--font-sans)">домашнее задание</span>{% endif %}</h2>
+            {% if group.section.description %}<p class="muted small pre-line">{{ group.section.description }}</p>{% elif group.section.id %}<p class="muted small">Без описания</p>{% endif %}
+          </div>
+          {% if group.section.id %}
+          <div class="row" style="gap:0.1rem">
+            <button type="button" class="icon-btn" aria-label="Раздел выше: {{ group.section.title }}" data-post-url="/api/admin/forms/move" data-post-body='{{ {"kind": "section", "id": group.section.id, "direction": -1}|tojson }}'{% if loop.first %} disabled{% endif %}>{{ icon('arrow-up', 'icon') }}</button>
+            <button type="button" class="icon-btn" aria-label="Раздел ниже: {{ group.section.title }}" data-post-url="/api/admin/forms/move" data-post-body='{{ {"kind": "section", "id": group.section.id, "direction": 1}|tojson }}'{% if loop.last and not orphans %} disabled{% endif %}>{{ icon('arrow-down', 'icon') }}</button>
+            <button type="button" class="icon-btn" aria-label="Изменить раздел: {{ group.section.title }}" data-reveal-target="#section-form-{{ group.section.id }}" aria-expanded="false">{{ icon('pencil', 'icon') }}</button>
+            <button type="button" class="icon-btn is-danger" aria-label="Удалить раздел: {{ group.section.title }}" data-post-url="/api/admin/forms/delete" data-post-body='{{ {"kind": "section", "id": group.section.id}|tojson }}' data-post-confirm="Удалить раздел «{{ group.section.title }}»?"{% if group['items'] %} disabled{% endif %}>{{ icon('trash', 'icon') }}</button>
+          </div>
+          {% endif %}
+        </div>
+        {% if group.section.id %}{{ section_form(group.section, 'section-form-' ~ group.section.id) }}{% endif %}
+      </header>
+      <ol>
+        {% for item in group['items'] %}
+        {% set q = item.question %}
+        <li style="border-top:1px solid var(--color-line)">
+          <div class="row row--between" style="align-items:flex-start;padding:0.75rem 1rem">
+            <span class="answer-num">{{ item.number }}</span>
+            <div class="min-w-0" style="flex:1">
+              <p class="small strong">{{ q.label }}</p>
+              <p class="muted xs">{{ type_labels.get(q.type, q.type) }}{% if q.format %} · {{ format_labels.get(q.format, q.format) }}{% endif %}{% if q.minLength %} · от {{ q.minLength }} знаков{% endif %}{% if not q.required %} · необязательный{% endif %} · ответов: {{ q.answers|default(0) }}</p>
+            </div>
+            <div class="row" style="gap:0.1rem">
+              <button type="button" class="icon-btn" aria-label="Выше: {{ q.label }}" data-post-url="/api/admin/forms/move" data-post-body='{{ {"kind": "question", "id": q.id, "direction": -1}|tojson }}'{% if loop.first %} disabled{% endif %}>{{ icon('arrow-up', 'icon') }}</button>
+              <button type="button" class="icon-btn" aria-label="Ниже: {{ q.label }}" data-post-url="/api/admin/forms/move" data-post-body='{{ {"kind": "question", "id": q.id, "direction": 1}|tojson }}'{% if loop.last %} disabled{% endif %}>{{ icon('arrow-down', 'icon') }}</button>
+              <button type="button" class="icon-btn" aria-label="Изменить: {{ q.label }}" data-reveal-target="#question-form-{{ q.id }}" aria-expanded="false">{{ icon('pencil', 'icon') }}</button>
+              <button type="button" class="icon-btn is-danger" aria-label="Удалить: {{ q.label }}" data-post-url="/api/admin/forms/delete" data-post-body='{{ {"kind": "question", "id": q.id}|tojson }}' data-post-confirm="Удалить вопрос «{{ q.label }}»?"{% if q.answers %} disabled{% endif %}>{{ icon('trash', 'icon') }}</button>
+            </div>
+          </div>
+          <div style="padding:0 1rem 1rem">{{ question_form(q, 'question-form-' ~ q.id) }}</div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% if group.section.id %}
+      <div style="border-top:1px solid var(--color-line);padding:0.75rem">
+        <button type="button" class="link" data-reveal-target="#question-form-new-{{ group.section.id }}" aria-expanded="false">{{ icon('plus', 'icon icon-sm') }} Вопрос в этот раздел</button>
+        {{ question_form(none, 'question-form-new-' ~ group.section.id, group.section.title) }}
+      </div>
+      {% endif %}
+    </article>
+    {% endfor %}
+    <div>
+      <button type="button" class="btn btn--ghost btn--inline" data-reveal-target="#section-form-new" aria-expanded="false">{{ icon('plus', 'icon') }} Добавить раздел</button>
+      {{ section_form(none, 'section-form-new') }}
+    </div>
+  </div>
+
+  {% for stage_key, stage_label in [('APPLICATION','Оценка анкеты'),('HOMEWORK','Оценка ДЗ'),('ASSESSMENT','Оценка ЦО'),('INTERVIEW','Оценка собеседования')] %}
+  {% set stage_criteria = criteria|selectattr('stageKind', 'equalto', stage_key)|list %}
+  {% set stage_markers = markers|selectattr('stageKind', 'equalto', stage_key)|list %}
+  <div data-tab-panel="{{ stage_key }}"{% if active_tab != stage_key %} hidden{% endif %} class="stack stack--lg">
+    <section class="stack stack--sm">
+      <h2 class="card-title card-title--sm">Критерии</h2>
+      <ul class="item-list">
+        {% for criterion in stage_criteria %}
+        <li style="border-top:1px solid var(--color-line);padding:0.75rem 1rem">
+          <div class="row row--between" style="align-items:flex-start">
+            <div class="min-w-0" style="flex:1">
+              <p class="small strong">{{ criterion.title }}{% if criterion.badge %} <span class="tag tag--muted">{{ criterion.badge }}</span>{% endif %}</p>
+              <p class="muted xs">Баллы 0–{{ criterion.maxScore }} · расшифровок: {{ criterion.levels|default([])|length }} · поставлено баллов: {{ criterion.scores|default(0) }}</p>
+            </div>
+            <div class="row" style="gap:0.1rem">
+              <button type="button" class="icon-btn" aria-label="Выше: {{ criterion.title }}" data-post-url="/api/admin/forms/move" data-post-body='{{ {"kind": "criterion", "id": criterion.id, "direction": -1}|tojson }}'{% if loop.first %} disabled{% endif %}>{{ icon('arrow-up', 'icon') }}</button>
+              <button type="button" class="icon-btn" aria-label="Ниже: {{ criterion.title }}" data-post-url="/api/admin/forms/move" data-post-body='{{ {"kind": "criterion", "id": criterion.id, "direction": 1}|tojson }}'{% if loop.last %} disabled{% endif %}>{{ icon('arrow-down', 'icon') }}</button>
+              <button type="button" class="icon-btn" aria-label="Изменить: {{ criterion.title }}" data-reveal-target="#criterion-form-{{ criterion.id }}" aria-expanded="false">{{ icon('pencil', 'icon') }}</button>
+              <button type="button" class="icon-btn is-danger" aria-label="Удалить: {{ criterion.title }}" data-post-url="/api/admin/forms/delete" data-post-body='{{ {"kind": "criterion", "id": criterion.id}|tojson }}' data-post-confirm="Удалить критерий «{{ criterion.title }}»?"{% if criterion.scores %} disabled{% endif %}>{{ icon('trash', 'icon') }}</button>
+            </div>
+          </div>
+          <div style="margin-top:0.5rem">{{ criterion_form(criterion, stage_key, 'criterion-form-' ~ criterion.id) }}</div>
+        </li>
+        {% else %}
+        <li class="muted small" style="padding:1rem">Критериев пока нет.</li>
+        {% endfor %}
+      </ul>
+      <div>
+        <button type="button" class="btn btn--ghost btn--inline" data-reveal-target="#criterion-form-new-{{ stage_key }}" aria-expanded="false">{{ icon('plus', 'icon') }} Добавить критерий</button>
+        {{ criterion_form(none, stage_key, 'criterion-form-new-' ~ stage_key) }}
+      </div>
+    </section>
+    <section class="stack stack--sm">
+      <h2 class="card-title card-title--sm">Маркеры</h2>
+      <ul class="item-list">
+        {% for item in stage_markers %}
+        <li style="border-top:1px solid var(--color-line);padding:0.75rem 1rem">
+          <div class="row row--between" style="align-items:flex-start">
+            <div class="min-w-0" style="flex:1">
+              <p class="small strong">{{ item.title }}</p>
+              <p class="muted xs">{{ item.example or 'без примера' }} · заметок: {{ item.notes|default(0) }}</p>
+            </div>
+            <div class="row" style="gap:0.1rem">
+              <button type="button" class="icon-btn" aria-label="Выше: {{ item.title }}" data-post-url="/api/admin/forms/move" data-post-body='{{ {"kind": "marker", "id": item.id, "direction": -1}|tojson }}'{% if loop.first %} disabled{% endif %}>{{ icon('arrow-up', 'icon') }}</button>
+              <button type="button" class="icon-btn" aria-label="Ниже: {{ item.title }}" data-post-url="/api/admin/forms/move" data-post-body='{{ {"kind": "marker", "id": item.id, "direction": 1}|tojson }}'{% if loop.last %} disabled{% endif %}>{{ icon('arrow-down', 'icon') }}</button>
+              <button type="button" class="icon-btn" aria-label="Изменить: {{ item.title }}" data-reveal-target="#marker-form-{{ item.id }}" aria-expanded="false">{{ icon('pencil', 'icon') }}</button>
+              <button type="button" class="icon-btn is-danger" aria-label="Удалить: {{ item.title }}" data-post-url="/api/admin/forms/delete" data-post-body='{{ {"kind": "marker", "id": item.id}|tojson }}' data-post-confirm="Удалить маркер «{{ item.title }}»?"{% if item.notes %} disabled{% endif %}>{{ icon('trash', 'icon') }}</button>
+            </div>
+          </div>
+          <div style="margin-top:0.5rem">{{ marker_form(item, stage_key, 'marker-form-' ~ item.id) }}</div>
+        </li>
+        {% else %}
+        <li class="muted small" style="padding:1rem">Маркеров пока нет.</li>
+        {% endfor %}
+      </ul>
+      <div>
+        <button type="button" class="btn btn--ghost btn--inline" data-reveal-target="#marker-form-new-{{ stage_key }}" aria-expanded="false">{{ icon('plus', 'icon') }} Добавить маркер</button>
+        {{ marker_form(none, stage_key, 'marker-form-new-' ~ stage_key) }}
+      </div>
+    </section>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

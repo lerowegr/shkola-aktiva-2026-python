@@ -1,0 +1,459 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Собеседования" %}
+{% set current_path = current_path|default('/staff/interviews') %}
+{% from "staff/_ui.html.j2" import icon, notice_slot, faculty_filter %}
+{% block page_id %}staff-interviews{% endblock %}
+{% block scripts %}
+<script type="module">
+  const money = (value) => new Intl.NumberFormat("ru-RU").format(Number(value) || 0);
+  const when = (value, opts) => new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", ...opts }).format(new Date(value));
+
+  // День расписания: чипы переключают видимую группу слотов.
+  document.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-day-pick]");
+    if (!chip) return;
+    const day = chip.dataset.dayPick;
+    document.querySelectorAll("[data-day-pick]").forEach((b) => b.setAttribute("aria-pressed", String(b === chip)));
+    document.querySelectorAll("[data-day-group]").forEach((group) => { group.hidden = group.dataset.dayGroup !== day; });
+    const title = document.querySelector("[data-day-title]");
+    if (title) title.textContent = chip.dataset.dayLabel || chip.textContent.trim();
+    const dateInput = document.querySelector("[data-create-date]");
+    if (dateInput) dateInput.value = day;
+    document.querySelectorAll("[data-empty-day]").forEach((el) => { el.hidden = false; });
+    document.querySelectorAll("[data-day-group]:not([hidden]) [data-empty-day]").forEach((el) => { el.hidden = true; });
+  });
+
+  // Ленивая загрузка приглашений и резерва.
+  document.querySelectorAll("[data-lazy-details]").forEach((details) => {
+    details.addEventListener("toggle", async () => {
+      if (!details.open || details.dataset.loaded === "1") return;
+      details.dataset.loaded = "1";
+      const body = details.querySelector("[data-lazy-body]");
+      const result = await fetch(details.dataset.lazyUrl, { credentials: "same-origin", headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null);
+      body.textContent = "";
+      if (!result) { const p = document.createElement("p"); p.className = "muted small"; p.textContent = "Не удалось загрузить данные."; body.append(p); return; }
+      if (details.dataset.lazyKind === "invitations") {
+        const invitation = result.invitation || (result.count !== undefined ? result : null);
+        if (!invitation) { const p = document.createElement("p"); p.className = "muted small"; p.textContent = "Не удалось загрузить приглашение или этап не создан."; body.append(p); return; }
+        const info = document.createElement("p"); info.className = "small";
+        const strong = document.createElement("strong"); strong.textContent = String(invitation.count ?? 0);
+        info.append("Готовы к приглашению: ", strong, ". Только прошедшие ЦО без записи и без предыдущего приглашения. Все факультеты.");
+        body.append(info);
+        if (invitation.state === "upcoming") { const p = document.createElement("p"); p.className = "muted small"; p.textContent = invitation.opensAt ? `Запись откроется ${when(invitation.opensAt, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })} МСК.` : "Дата открытия пока не указана."; body.append(p); }
+        if (!invitation.availableSlots) { const p = document.createElement("p"); p.className = "text-danger small"; p.textContent = "Свободных будущих слотов пока нет. Участникам станет доступен выбор времени после заполнения расписания."; body.append(p); }
+        const text = document.createElement("p"); text.className = "notice notice--warn small pre-line"; text.textContent = invitation.text || ""; body.append(text);
+        const notice = document.createElement("p"); notice.className = "notice"; notice.hidden = true; body.append(notice);
+        const button = document.createElement("button"); button.type = "button"; button.className = "btn btn--primary btn--inline"; button.disabled = !invitation.count;
+        button.textContent = `Отправить ${invitation.count ?? 0} ${invitation.count === 1 ? "приглашение" : invitation.count >= 2 && invitation.count <= 4 ? "приглашения" : "приглашений"}`;
+        button.addEventListener("click", async () => {
+          if (button.dataset.pending === "1") return;
+          button.dataset.pending = "1"; button.disabled = true;
+          const res = await fetch("/api/staff/interviews/invite", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: "{}" }).then((r) => r.json()).catch(() => ({ ok: false, message: "Нет связи с сайтом. Проверьте интернет." }));
+          button.dataset.pending = "0"; button.disabled = false;
+          notice.hidden = false; notice.className = `notice ${res.ok ? "notice--ok" : "notice--error"}`; notice.textContent = res.message || (res.ok ? "Приглашения отправлены." : "Не удалось отправить.");
+        });
+        body.append(button);
+      } else {
+        const people = result.people || [];
+        const scheduled = result.scheduled;
+        if (scheduled) { const p = document.createElement("p"); p.className = "small"; p.setAttribute("role", "status"); p.textContent = `Рассылка: ${when(scheduled.sendAt, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })} МСК. Адресатов: ${scheduled.count}. ${scheduled.status === "DONE" ? `Завершена, приглашений создано: ${scheduled.sent}.` : "Ожидает отправки."}`; body.append(p); }
+        const ready = document.createElement("p"); ready.className = "small"; ready.textContent = `Готовы к приглашению: ${people.length}.`; body.append(ready);
+        const list = document.createElement("ul"); list.className = "mini-list"; list.style.maxHeight = "12rem"; list.style.overflow = "auto";
+        people.forEach((person) => { const li = document.createElement("li"); li.textContent = `${person.name} · ${person.faculty || "без факультета"}`; list.append(li); });
+        body.append(list);
+        const label = document.createElement("label"); label.className = "field"; label.innerHTML = '<span class="field-label">Отправить, по Москве</span>';
+        const input = document.createElement("input"); input.className = "input"; input.type = "datetime-local"; input.name = "sendAt"; label.append(input);
+        const today = new Date(Date.now() + 3 * 3600_000 + 86400_000).toISOString().slice(0, 10);
+        input.value = `${today}T08:00`;
+        body.append(label);
+        const hint = document.createElement("p"); hint.className = "muted xs"; hint.textContent = "Приглашение предложит выбрать время на оставшуюся неделю. Перед отправкой запись и допуск проверятся повторно."; body.append(hint);
+        const notice = document.createElement("p"); notice.className = "notice"; notice.hidden = true; body.append(notice);
+        const button = document.createElement("button"); button.type = "button"; button.className = "btn btn--primary btn--inline";
+        button.textContent = "Запланировать приглашения резерву";
+        button.disabled = !people.length || !!(scheduled && scheduled.status !== "DONE");
+        button.addEventListener("click", async () => {
+          if (button.dataset.pending === "1") return;
+          const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(input.value || "");
+          if (!match) { notice.hidden = false; notice.className = "notice notice--error"; notice.textContent = "Выберите дату и время."; return; }
+          const sendAt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5])) - 3 * 3600_000).toISOString();
+          button.dataset.pending = "1"; button.disabled = true;
+          const res = await fetch("/api/staff/interviews/reserve-invitations", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ sendAt }) }).then((r) => r.json()).catch(() => ({ ok: false, message: "Нет связи с сайтом. Проверьте интернет." }));
+          button.dataset.pending = "0"; button.disabled = false;
+          notice.hidden = false; notice.className = `notice ${res.ok ? "notice--ok" : "notice--error"}`; notice.textContent = res.message || (res.ok ? "Запланировано." : "Не удалось запланировать.");
+        });
+        body.append(button);
+      }
+    });
+  });
+
+  // Импорт расписания из TSV: разбор на клиенте, предпросмотр, затем сохранение.
+  const importRoot = document.querySelector("[data-interview-import]");
+  if (importRoot) {
+    const people = JSON.parse(importRoot.dataset.people || "[]");
+    const norm = (value) => value.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru").replace(/ё/g, "е");
+    function parseTable(text) {
+      const rows = []; const errors = [];
+      text.replace(/^\uFEFF/, "").split(/\r?\n/).forEach((line, index) => {
+        if (!line.trim()) return;
+        const values = line.split("\t").map((s) => s.trim());
+        if (index === 0 && (values[0] || "").toLocaleLowerCase("ru") === "дата") return;
+        const [date = "", from = "", to = "", location = "", name = ""] = values;
+        const matches = people.filter((p) => norm(p.name) === norm(name));
+        const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && new Date(`${date}T12:00:00Z`).toISOString().slice(0, 10) === date;
+        const validTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(from) && /^([01]\d|2[0-3]):[0-5]\d$/.test(to) && to > from;
+        if (values.length !== 5 || !validDate || !validTime || !location || location.length > 300 || matches.length !== 1) {
+          errors.push(`Строка ${index + 1}: ${matches.length !== 1 ? `мастер «${name}» не найден однозначно` : "проверьте дату, время, корпус и пять столбцов"}.`);
+        } else if (new Date(`${date}T${to}:00+03:00`) - new Date(`${date}T${from}:00+03:00`) < 45 * 60_000) {
+          errors.push(`Строка ${index + 1}: интервал короче 45 минут.`);
+        } else rows.push({ date, from, to, location, interviewerId: matches[0].id });
+      });
+      if (rows.length > 500) errors.push("За один раз можно добавить не больше 500 интервалов.");
+      return { rows, errors };
+    }
+    const textarea = importRoot.querySelector("textarea");
+    const errorsBox = importRoot.querySelector("[data-import-errors]");
+    const previewBox = importRoot.querySelector("[data-import-preview]");
+    const summary = importRoot.querySelector("[data-import-summary]");
+    const notice = importRoot.querySelector("[data-notice]");
+    const actionButton = importRoot.querySelector("[data-import-action]");
+    const recalc = importRoot.querySelector("[name=recalculate]");
+    let checkedText = null, version = undefined;
+    function renderImport() {
+      const parsed = parseTable(textarea.value);
+      checkedText = null; version = undefined;
+      errorsBox.textContent = "";
+      parsed.errors.slice(0, 10).forEach((error) => { const li = document.createElement("li"); li.textContent = error; errorsBox.append(li); });
+      if (parsed.errors.length > 10) { const li = document.createElement("li"); li.textContent = `Всего ошибок: ${parsed.errors.length}.`; errorsBox.append(li); }
+      summary.textContent = parsed.rows.length ? `Интервалов: ${parsed.rows.length}. Мастеров: ${new Set(parsed.rows.map((r) => r.interviewerId)).size}.` : "";
+      previewBox.textContent = "";
+      parsed.rows.slice(0, 400).forEach((row) => {
+        const li = document.createElement("li");
+        const person = people.find((p) => p.id === row.interviewerId);
+        li.textContent = `${when(`${row.date}T12:00:00+03:00`, { day: "numeric", month: "short" })}, ${row.from}–${row.to} · ${row.location} · ${person?.name || ""}`;
+        previewBox.append(li);
+      });
+      actionButton.textContent = "Проверить расписание";
+      actionButton.disabled = !parsed.rows.length || !!parsed.errors.length;
+      actionButton.dataset.mode = "preview";
+    }
+    textarea.addEventListener("input", renderImport);
+    recalc?.addEventListener("change", renderImport);
+    actionButton.addEventListener("click", async () => {
+      const parsed = parseTable(textarea.value);
+      if (!parsed.rows.length || parsed.errors.length) return;
+      const preview = actionButton.dataset.mode !== "save";
+      const url = recalc?.checked ? "/api/staff/interviews/reflow" : "/api/staff/interviews/import";
+      actionButton.disabled = true;
+      const snapshot = textarea.value;
+      const result = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ rows: parsed.rows, preview, version }) }).then((r) => r.json()).catch(() => ({ ok: false, message: "Нет связи с сайтом. Проверьте интернет." }));
+      actionButton.disabled = false;
+      notice.hidden = false; notice.className = `notice ${result.ok ? "notice--ok" : "notice--error"}`; notice.textContent = result.message || (result.ok ? "Готово." : "Не получилось.");
+      if (result.ok && preview && typeof result.version === "string") version = result.version;
+      if (result.ok && snapshot === textarea.value) {
+        if (preview) { checkedText = snapshot; actionButton.textContent = "Сохранить расписание"; actionButton.dataset.mode = "save"; }
+        else { textarea.value = ""; renderImport(); notice.hidden = false; notice.className = "notice notice--ok"; notice.textContent = result.message || "Расписание сохранено."; setTimeout(() => location.reload(), 700); }
+      }
+    });
+    renderImport();
+  }
+
+  // Создание слотов: считаем интервалы по Москве и отправляем и поля формы, и готовые slots.
+  const createForm = document.querySelector("[data-create-slots]");
+  if (createForm) {
+    function cutSlots(date, from, to, duration, gap) {
+      const start = new Date(`${date}T${from}:00+03:00`);
+      const end = new Date(`${date}T${to}:00+03:00`);
+      if (!Number.isFinite(+start) || !Number.isFinite(+end) || end <= start || duration <= 0 || gap < 0) return [];
+      const slots = [];
+      const step = duration * 60_000 + Math.max(5 * 60_000, gap * 60_000);
+      for (let at = +start; at + duration * 60_000 <= +end; at += step) {
+        slots.push({ startsAt: new Date(at).toISOString(), endsAt: new Date(at + duration * 60_000).toISOString() });
+        if (slots.length >= 40) break;
+      }
+      return slots;
+    }
+    createForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (createForm.dataset.pending === "1") return;
+      const form = new FormData(createForm);
+      const notice = createForm.querySelector("[data-notice]");
+      const date = String(form.get("date") || "");
+      const from = String(form.get("from") || "");
+      const to = String(form.get("to") || "");
+      const duration = Number(form.get("duration") || 45);
+      const gap = Number(form.get("gap") || 5);
+      const location = String(form.get("location") || "").trim();
+      const interviewerId = String(form.get("interviewerIds[]") || form.get("interviewerIds") || "");
+      const slots = cutSlots(date, from, to, duration, gap);
+      if (!location || !interviewerId) {
+        notice.hidden = false; notice.className = "notice notice--error"; notice.textContent = "Укажите корпус и мастера.";
+        return;
+      }
+      if (!slots.length) {
+        notice.hidden = false; notice.className = "notice notice--error"; notice.textContent = "Слотов не получилось — проверьте время начала, конца и длительность.";
+        return;
+      }
+      createForm.dataset.pending = "1";
+      const button = createForm.querySelector('[type="submit"]');
+      if (button) { button.disabled = true; button.classList.add("is-busy"); }
+      const result = await fetch("/api/staff/interviews/slots", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          date, from, to, duration, gap, location, capacity: 1, interviewerIds: [interviewerId], slots,
+        }),
+      }).then((r) => r.json()).catch(() => ({ ok: false, message: "Нет связи с сайтом. Проверьте интернет." }));
+      createForm.dataset.pending = "0";
+      if (button) { button.disabled = false; button.classList.remove("is-busy"); }
+      notice.hidden = false;
+      notice.className = `notice ${result.ok ? "notice--ok" : "notice--error"}`;
+      notice.textContent = result.message || (result.ok ? `Создано слотов: ${slots.length}.` : "Не удалось создать слоты.");
+      if (result.ok) {
+        try { sessionStorage.setItem("sha:staff-flash", JSON.stringify({ message: result.message || `Создано слотов: ${slots.length}.`, kind: "ok" })); } catch {}
+        setTimeout(() => location.reload(), 500);
+      }
+    });
+  }
+
+  document.addEventListener("click", async (event) => {
+    const write = event.target.closest("[data-write-candidate]");
+    if (!write) return;
+    if (write.dataset.pending === "1") return;
+    write.dataset.pending = "1";
+    const result = await fetch("/api/staff/messages/open", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ applicationId: write.dataset.writeCandidate }) }).then((r) => r.json()).catch(() => ({ ok: false }));
+    write.dataset.pending = "0";
+    if (result.ok && result.threadId) location.assign(`/staff/messages?thread=${encodeURIComponent(result.threadId)}`);
+    else window.alert(result.message || "Не получилось открыть переписку.");
+  });
+</script>
+{% endblock %}
+{% block content %}
+{% set response = data|default({}) %}
+{% set slots = response.slots|default([]) %}
+{% set nav_data = nav|default({}) %}
+{% set can = nav_data.can|default({}) %}
+{% set can_manage = response.canManage|default(can.interviews|default(false)) %}
+{% set pool = pool|default({'people': []}) %}
+{% set people = pool.people|default([]) %}
+{% set selected_faculty = faculty|default(query_faculty|default('')) %}
+{% set selected_campus = campus|default(query_campus|default('')) %}
+{% set selected_master = master|default(query_master|default('')) %}
+{% set only_mine = only_mine|default(false) %}
+{% set show_archived = show_archived|default(false) %}
+{% set week_dates = week|default(['2026-11-02','2026-11-03','2026-11-04','2026-11-05','2026-11-06','2026-11-07','2026-11-08']) %}
+{% set date_set = [] %}
+{% for d in week_dates %}{% if d not in date_set %}{% set _ = date_set.append(d) %}{% endif %}{% endfor %}
+{% for slot in slots %}{% set k = slot.startsAt|msk_day_key %}{% if k not in date_set %}{% set _ = date_set.append(k) %}{% endif %}{% endfor %}
+{% set dates = date_set|sort %}
+{% set campuses = [] %}
+{% for slot in slots %}{% if slot.location not in campuses %}{% set _ = campuses.append(slot.location) %}{% endif %}{% endfor %}
+{% set master_map = {} %}
+{% for slot in slots %}{% for person in slot.interviewers|default([]) %}{% set _ = master_map.update({person.id: person.name}) %}{% endfor %}{% endfor %}
+{% set masters = master_map.items()|list %}
+{% set selected_date = initial_date|default(dates[0] if dates else '') %}
+{% set total_booked = namespace(n=0) %}{% for slot in slots %}{% set total_booked.n = total_booked.n + (slot.bookings|default([])|length) %}{% endfor %}
+
+<div class="page">
+  <div class="split{{ ' split--wide-side' if can_manage else '' }}">
+    <section class="stack stack--lg">
+      <div class="page-head">
+        <h1 class="font-display">Собеседования</h1>
+        <p class="page-lead">2–8 ноября. Слотов {{ slots|length }}, записались {{ total_booked.n }}. В каждом слоте один мастер и один кандидат. Перезапись кандидата — один раз, до 18:00 предыдущего дня по Москве.</p>
+        {% if can_manage %}<a class="btn btn--ghost btn--sm" href="/api/staff/interviews/export" download="sha-interviews.xlsx">{{ icon('download', 'icon') }} Скачать Excel</a>{% endif %}
+      </div>
+
+      {% if can_manage %}
+      <details class="card" data-lazy-details data-lazy-url="/api/staff/interviews/invitations" data-lazy-kind="invitations">
+        <summary class="link" style="cursor:pointer">Пригласить на собеседования</summary>
+        <div class="stack" data-lazy-body style="margin-top:0.75rem"><p class="muted small">Проверяем адресатов…</p></div>
+      </details>
+      <details class="card" data-lazy-details data-lazy-url="/api/staff/interviews/reserve-invitations" data-lazy-kind="reserve">
+        <summary class="link" style="cursor:pointer">Пригласить новых участников резерва в 08:00</summary>
+        <div class="stack" data-lazy-body style="margin-top:0.75rem"><p class="muted small">Загружаем список резерва…</p></div>
+      </details>
+      <details class="card" data-interview-import data-people='{{ people|tojson }}'>
+        <summary class="link" style="cursor:pointer">Добавить расписание из таблицы</summary>
+        <div class="stack stack--sm" style="margin-top:0.75rem">
+          <p class="muted small">Скопируйте пять столбцов: дата (2026-11-02), с (08:30), до (10:00), корпус, имя мастера как в списке сайта. Собеседования — по 45 минут с перерывом минимум 5 минут.</p>
+          <label class="check"><input type="checkbox" name="recalculate" class="check-input" data-type="bool"><span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span><span class="check-label">Пересчитать расписание и перенести существующие записи с уведомлением</span></label>
+          <label class="field"><span class="field-label">Строки расписания</span><textarea class="textarea" rows="6" placeholder="Вставьте строки из таблицы"></textarea></label>
+          <ul class="text-danger small" data-import-errors role="alert"></ul>
+          <p class="small" data-import-summary></p>
+          <details class="small"><summary class="muted" style="cursor:pointer">Посмотреть распознанное расписание</summary><ul class="mini-list" style="max-height:16rem;overflow:auto;padding:0.4rem 0" data-import-preview></ul></details>
+          <div data-notice hidden></div>
+          <button type="button" class="btn btn--primary btn--inline" data-import-action>Проверить расписание</button>
+        </div>
+      </details>
+      {% endif %}
+
+      {{ notice_slot('interviews') }}
+      <div data-notice></div>
+      <div class="filter-bar">
+        <label class="check"><input type="checkbox" class="check-input"{% if only_mine %} checked{% endif %}><span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span><span class="check-label">Только мои собеседования</span></label>
+        {{ faculty_filter(selected_faculty) }}
+        <label class="field" style="min-width:10rem"><span class="field-label small">Мастер отбора</span>
+          <select class="select select--sm" data-query-param="master" aria-label="Мастер отбора в расписании">
+            <option value="">Все мастера отбора</option>
+            {% for id, name in masters %}<option value="{{ id }}"{% if selected_master == id %} selected{% endif %}>{{ name }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="field" style="min-width:10rem"><span class="field-label small">Корпус</span>
+          <select class="select select--sm" data-query-param="campus" aria-label="Корпус собеседования">
+            <option value="">Все корпуса</option>
+            {% for place in campuses %}<option value="{{ place }}"{% if selected_campus == place %} selected{% endif %}>{{ place }}</option>{% endfor %}
+          </select>
+        </label>
+        {% if can_manage %}<label class="check"><input type="checkbox" class="check-input"><span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span><span class="check-label">Снятые слоты</span></label>{% endif %}
+      </div>
+
+      <div class="day-chips" role="group" aria-label="Дни собеседований">
+        {% for date in dates %}
+        {% set label = (date ~ 'T12:00:00+03:00')|msk_format('EEE, d MMM') %}
+        <button type="button" class="day-chip" data-day-pick="{{ date }}" data-day-label="{{ label }}" aria-pressed="{{ 'true' if date == selected_date else 'false' }}">{{ label }}</button>
+        {% endfor %}
+      </div>
+      <h2 class="strong" data-day-title>{{ (selected_date ~ 'T12:00:00+03:00')|msk_format('EEE, d MMM') if selected_date else 'День' }}</h2>
+
+      {% for date in dates %}
+      {% set day_slots = namespace(items=[]) %}
+      {% for slot in slots %}
+        {% if slot.startsAt|msk_day_key == date %}
+          {% set include = true %}
+          {% if only_mine and not slot.mine %}{% set include = false %}{% endif %}
+          {% if selected_campus and slot.location != selected_campus %}{% set include = false %}{% endif %}
+          {% if selected_master and selected_master not in (slot.interviewers|map(attribute='id')|list) %}{% set include = false %}{% endif %}
+          {% if include %}{% set _ = day_slots.items.append(slot) %}{% endif %}
+        {% endif %}
+      {% endfor %}
+      <div data-day-group="{{ date }}"{% if date != selected_date %} hidden{% endif %}>
+        {% if not day_slots.items %}
+        <p class="empty-state">По выбранным фильтрам собеседований нет. Добавьте корпус, время и мастера.</p>
+        {% else %}
+        <ul class="item-list">
+          {% for slot in day_slots.items %}
+          <li class="slot-card{% if slot.mine %} is-mine{% endif %}" style="border-radius:0;border-left:0;border-right:0;border-bottom:0">
+            <div class="row row--between" style="align-items:flex-start">
+              <div class="stack stack--sm min-w-0">
+                <p class="strong">{{ slot.startsAt|msk_time }}–{{ slot.endsAt|msk_time }}</p>
+                <p class="row small" style="gap:0.3rem">{{ icon('map-pin', 'icon') }} {{ slot.location }}</p>
+                <p class="muted small">{{ ('Аудитория ' ~ slot.room) if slot.room else 'Аудитория уточняется' }}</p>
+                <p class="muted xs">{{ slot.interviewers|map(attribute='name')|join(', ') if slot.interviewers else 'Мастер не назначен' }}</p>
+                {% if slot.interviewers|length != 1 or slot.capacity != 1 %}<p class="text-danger xs">Старый формат слота — уточните состав и разнесите записи.</p>{% endif %}
+                {% if slot.archivedAt %}<p class="muted xs">Снят с записи — история сохранена</p>{% endif %}
+              </div>
+              {% if can_manage and not slot.archivedAt and not slot.bookings %}
+              <button type="button" class="icon-btn is-danger" aria-label="Удалить слот" data-post-url="/api/staff/interviews/delete" data-post-body='{{ {"slotId": slot.id, "id": slot.id}|tojson }}' data-post-confirm="Удалить слот {{ slot.startsAt|msk_format('d MMM, HH:mm') }}?">{{ icon('trash', 'icon') }}</button>
+              {% endif %}
+            </div>
+
+            {% for booking in slot.bookings|default([]) %}
+            <div class="subcard stack stack--sm">
+              <a class="small strong" href="/staff/applications/{{ booking.applicationId }}?stage=INTERVIEW&from=all" style="text-decoration:underline">{{ booking.name }}{% if booking.faculty %}<span class="muted" style="font-weight:400"> · {{ booking.faculty }}</span>{% endif %}</a>
+              {% if booking.scoreSummary %}
+              <p class="muted xs">{{ booking.scoreSummary|map(attribute='label')|join(' · ') }} · {{ booking.scoreSummary|map(attribute='percent')|map('string')|join(' · ') }}</p>
+              {% endif %}
+              <div class="row">
+                <button type="button" class="link" data-write-candidate="{{ booking.applicationId }}">{{ 'Написать в Telegram' if booking.hasTelegram else 'Написать' }}</button>
+                <a class="link" href="/staff/applications/{{ booking.applicationId }}?stage=INTERVIEW&from=all#previous-reviews">Оценки и комментарии</a>
+              </div>
+              <p class="muted xs">{{ 'Самостоятельная перезапись использована' if booking.reschedulesUsed >= 1 else 'Самостоятельная перезапись ещё не использована' }}</p>
+              {% if can_manage %}
+              <details class="small">
+                <summary class="link" style="cursor:pointer">Изменить запись</summary>
+                <form class="subcard stack stack--sm" method="post" action="/api/staff/interviews/booking" data-action="/api/staff/interviews/booking" data-success="reload" data-notice-scope style="margin-top:0.5rem">
+                  <input type="hidden" name="applicationId" value="{{ booking.applicationId }}">
+                  <label class="field"><span class="field-label">Новое время</span>
+                    <select class="select select--sm" name="slotId" aria-label="Новое время">
+                      <option value="">Отменить запись</option>
+                      {% for target in slots if not target.archivedAt and target.capacity == 1 and target.interviewers|length == 1 %}
+                      <option value="{{ target.id }}">{{ target.startsAt|msk_format('d MMM, HH:mm') }} · {{ target.location }} · {{ target.interviewers[0].name }}</option>
+                      {% endfor %}
+                    </select>
+                  </label>
+                  <label class="check"><input type="checkbox" name="restoreChange" value="1" class="check-input" data-type="bool"><span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span><span class="check-label">Восстановить право на одну самостоятельную перезапись</span></label>
+                  <p class="muted xs">Участник получит уведомление. Изменение сохранится в журнале.</p>
+                  <div data-notice></div>
+                  <button type="submit" class="btn btn--primary btn--sm">Сохранить запись</button>
+                </form>
+              </details>
+              {% endif %}
+            </div>
+            {% endfor %}
+            {% if not slot.bookings %}<p class="muted small">{{ 'Снят с записи — история сохранена' if slot.archivedAt else 'Свободно' }}</p>{% endif %}
+
+            {% if can_manage and slot.archivedAt %}
+            <button type="button" class="btn btn--primary btn--sm" data-post-url="/api/staff/interviews/restore" data-post-body='{{ {"slotId": slot.id, "id": slot.id}|tojson }}'>Восстановить слот</button>
+            {% endif %}
+            {% if not slot.archivedAt %}
+            <div class="row">
+              {% if can_manage or slot.mine %}
+              <details class="small">
+                <summary class="link" style="cursor:pointer">Указать аудиторию</summary>
+                <form class="subcard stack stack--sm" method="post" action="/api/staff/interviews/room" data-action="/api/staff/interviews/room" data-success="reload" data-notice-scope style="margin-top:0.5rem">
+                  <input type="hidden" name="slotId" value="{{ slot.id }}">
+                  <label class="field"><span class="field-label">Аудитория</span><input class="input input--sm" name="room" maxlength="100" value="{{ slot.room or '' }}" placeholder="Например, 602" data-null-empty></label>
+                  <p class="muted xs">Записанные участники сразу получат уведомление.</p>
+                  <div data-notice></div>
+                  <button type="submit" class="btn btn--primary btn--sm">Сохранить аудиторию</button>
+                </form>
+              </details>
+              {% endif %}
+              {% if can_manage %}
+              <details class="small">
+                <summary class="link" style="cursor:pointer">Передать слот</summary>
+                <form class="subcard stack stack--sm" method="post" action="/api/staff/interviews/slot-interviewers" data-action="/api/staff/interviews/slot-interviewers" data-success="reload" data-notice-scope style="margin-top:0.5rem">
+                  <input type="hidden" name="slotId" value="{{ slot.id }}">
+                  <label class="field"><span class="field-label">Кому передать</span>
+                    <select class="select select--sm" name="interviewerIds[]" aria-label="Новый мастер слота" required>
+                      <option value="" disabled selected>Выберите мастера</option>
+                      {% for person in people %}<option value="{{ person.id }}"{% if slot.interviewers and slot.interviewers[0].id == person.id %} selected{% endif %}>{{ person.name }}</option>{% endfor %}
+                    </select>
+                  </label>
+                  <label class="field"><span class="field-label">Дата и начало после передачи, по Москве</span><input class="input input--sm" type="datetime-local" name="startsAt" value="{{ slot.startsAt|msk_input_value }}" required></label>
+                  <p class="muted xs">Длительность встречи сохранится. Если время изменится, участник получит уведомление. Начатые оценки прежнего мастера сохранятся.</p>
+                  <div data-notice></div>
+                  <button type="submit" class="btn btn--primary btn--sm">Передать слот</button>
+                </form>
+              </details>
+              {% endif %}
+            </div>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </section>
+
+    {% if can_manage %}
+    <aside class="stack">
+      <form class="card" method="post" action="/api/staff/interviews/slots" data-create-slots data-notice-scope>
+        <h2 class="card-title card-title--sm row">{{ icon('calendar', 'icon') }} Добавить расписание мастера</h2>
+        <label class="field"><span class="field-label">День</span><input class="input" type="date" name="date" value="{{ selected_date }}" data-create-date required></label>
+        <label class="field"><span class="field-label">Корпус (адрес)</span><input class="input" name="location" maxlength="300" placeholder="Например, Ленинградский проспект" required></label>
+        <label class="field"><span class="field-label">Мастер отбора</span>
+          <select class="select" name="interviewerIds[]" aria-label="Мастер отбора" required>
+            <option value="" disabled selected>Выберите одного мастера</option>
+            {% for person in people %}<option value="{{ person.id }}">{{ person.name }}</option>{% endfor %}
+          </select>
+        </label>
+        <input type="hidden" name="capacity" value="1" data-type="number">
+        <div class="form-grid form-grid--2">
+          <label class="field"><span class="field-label">С</span><input class="input" type="time" name="from" value="08:30" required></label>
+          <label class="field"><span class="field-label">До</span><input class="input" type="time" name="to" value="10:00" required></label>
+        </div>
+        <div class="form-grid form-grid--2">
+          <label class="field"><span class="field-label">Минут на одного</span><input class="input" type="number" name="duration" min="5" max="240" value="45" required></label>
+          <label class="field"><span class="field-label">Перерыв, мин</span><input class="input" type="number" name="gap" min="5" max="120" value="5" required></label>
+        </div>
+        <p class="muted xs">Время московское. Аудиторию мастер сможет указать позже. Для другого мастера или корпуса добавьте отдельный интервал.</p>
+        <div data-notice></div>
+        <button type="submit" class="btn btn--primary" data-success="reload">Создать слоты</button>
+      </form>
+    </aside>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

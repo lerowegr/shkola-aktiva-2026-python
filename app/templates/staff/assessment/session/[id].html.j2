@@ -1,0 +1,283 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Сбор ЦО" %}
+{% set current_path = current_path|default('/staff/assessment') %}
+{% from "staff/_ui.html.j2" import icon, avatar, notice_slot, checkbox %}
+{% block page_id %}staff-assessment-session{% endblock %}
+{% block content %}
+{% set response = data|default({}) %}
+{% set page = response.page|default(page|default({})) %}
+{% set manage = response.manage|default(false) %}
+{% set experts = response.experts|default([]) %}
+{% set targets = response.targets|default([]) %}
+{% set session = page.session|default({}) %}
+{% set answers = page.answers|default({'going': [], 'reserve': [], 'cant': [], 'silent': []}) %}
+{% set groups = page.groups|default([]) %}
+{% set unassigned = page.unassigned|default([]) %}
+{% set no_faculty = page.noFaculty|default([]) %}
+{% set counts = session.counts|default({}) %}
+{% set answer_labels = {'GOING': 'будет', 'RESERVE': 'резервный день', 'CANT': 'не сможет'} %}
+{% set lists = [
+  {'key': 'going', 'title': 'Будут'},
+  {'key': 'reserve', 'title': 'Придут в резервный день'},
+  {'key': 'cant', 'title': 'Не смогут ни в один из дней'},
+  {'key': 'silent', 'title': 'Не ответили'}
+] %}
+{% macro hw_links(links, name) %}
+<span class="row" style="gap:0.25rem">
+  {% for link in links|default([]) %}
+  <a class="link" href="{{ link.url }}" target="_blank" rel="noopener noreferrer" title="{{ link.label }}" aria-label="{{ name }}: {{ link.label }} (в новой вкладке)">{{ 'ДЗ' if links|length == 1 else 'ДЗ ' ~ loop.index }}</a>
+  {% else %}
+  <span class="muted xs">Нет ссылки на ДЗ</span>
+  {% endfor %}
+</span>
+{% endmacro %}
+{% macro move_form(person, current_id) %}
+<details class="small" style="min-width:0">
+  <summary class="link" style="cursor:pointer">Перенести…</summary>
+  <form class="subcard stack stack--sm" method="post" action="/api/staff/assessment/move" data-action="/api/staff/assessment/move" data-success="reload" data-notice-scope style="margin-top:0.5rem">
+    <input type="hidden" name="applicationId" value="{{ person.applicationId }}">
+    <label class="field">
+      <span class="field-label">Куда перенести {{ person.name }}</span>
+      <select class="select select--sm" name="to" required>
+        <option value="" disabled selected>Перенести…</option>
+        {% for target in targets if target.id != current_id %}
+        <option value="{{ target.id }}">{{ 'Резервный день' if target.reserve else 'Время' }}: {{ target.startsAt|msk_time }}, {{ target.startsAt|msk_format('d MMM') }} — {{ target.title }}</option>
+        {% endfor %}
+        <option value="reserve">В очередь на резервный день</option>
+        <option value="cant">Не придёт</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" name="notify" value="1" class="check-input" data-type="bool" checked><span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span><span class="check-label">Сообщить кандидату (придёт сразу)</span></label>
+    <div data-notice></div>
+    <button type="submit" class="btn btn--primary btn--sm">Перенести</button>
+  </form>
+</details>
+{% endmacro %}
+
+<div class="page">
+  <a class="back-link" href="/staff/assessment">{{ icon('arrow-left', 'icon') }} Центр оценки</a>
+  {% if error is defined and error %}<p class="card small">{{ error.message|default(error) or 'Сбор недоступен.' }}</p>{% endif %}
+
+  {% if page %}
+  <div class="stack stack--sm">
+    <div class="row">
+      <h1 class="font-display">{{ session.title }}</h1>
+      {% if session.reserve and 'резерв' not in (session.title|default(''))|lower %}<span class="tag">Резервный день</span>{% endif %}
+    </div>
+    <div class="muted small row" style="gap:0.35rem 1rem">
+      {% if session.building or session.room %}<span class="row" style="gap:0.3rem">{{ icon('map-pin', 'icon') }}{{ (session.building, session.room)|place_line }}</span>{% endif %}
+      <span class="row" style="gap:0.3rem">{{ icon('calendar', 'icon') }}{{ session.startsAt|msk_day }}, {{ session.startsAt|msk_time }} МСК</span>
+      <span>{{ 'Все факультеты' if session.reserve else (session.faculties|join(', ') if session.faculties else '') }}</span>
+      <span class="{% if session.occupied >= session.capacity %}text-danger strong{% endif %}">Занято мест: {{ session.occupied }} / {{ session.capacity }}</span>
+    </div>
+    {% if session.stale %}
+    <p class="notice notice--error small row" style="gap:0.35rem">{{ icon('alert', 'icon') }} Место или время изменились после приглашения — сообщите об изменении на странице «Центр оценки».</p>
+    {% endif %}
+  </div>
+  {{ notice_slot('session') }}
+  <div data-notice></div>
+
+  {% if manage %}
+  <section class="card" data-notice-scope>
+    <div class="stack stack--sm">
+      <h2 class="card-title">Написать всем, кто идёт на этот сбор</h2>
+      <p class="muted small">Придёт сразу — на сайт и в Telegram, даже ночью. Получат все, кто ответил «буду» или ещё не ответил, кроме «не смогу» и очереди на резерв. Время и место в кабинете это не меняет — для этого «Изменить» сбор и «Сообщить об изменении».</p>
+    </div>
+    <form class="stack stack--sm" method="post" action="/api/staff/assessment/message" data-action="/api/staff/assessment/message" data-success="reload" data-confirm="Отправить всем, кто идёт на сбор «{{ session.title }}»?" data-notice-scope>
+      <input type="hidden" name="sessionId" value="{{ session.id }}">
+      <label class="field">
+        <span class="sr-only">Текст сообщения</span>
+        <textarea class="textarea" name="text" rows="3" maxlength="1000" required placeholder="Например: сбор переносится на 19:00, аудитория 410" aria-label="Текст сообщения"></textarea>
+      </label>
+      <div data-notice></div>
+      <div><button type="submit" class="btn btn--primary btn--inline">{{ icon('mail', 'icon') }} Отправить</button></div>
+    </form>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <div class="row row--between">
+      <h2 class="card-title">Ответы на приглашение: {{ counts.invited|default(0) }}</h2>
+      {% if manage %}
+      <div class="row">
+        {% if not session.reserve %}
+        <button type="button" class="btn btn--primary btn--sm" data-post-url="/api/staff/assessment/invite" data-post-body='{{ {"sessionId": session.id}|tojson }}'>{{ icon('mail', 'icon') }} Пригласить</button>
+        {% endif %}
+        <button type="button" class="btn btn--ghost btn--sm" data-post-url="/api/staff/assessment/remind" data-post-body='{{ {"sessionId": session.id}|tojson }}'{% if not counts.silent %} disabled{% endif %}>{{ icon('bell', 'icon') }} Напомнить неответившим</button>
+      </div>
+      {% endif %}
+    </div>
+    {% if session.reserve %}<p class="muted small">Сюда приходят и ответившие «Приду в резервный день» с других сборов — они в подгруппах и в нераспределённых ниже.</p>{% endif %}
+    {% for list in lists %}
+    <details class="stack stack--sm"{% if list.key == 'going' %} open{% endif %}>
+      <summary class="small strong" style="cursor:pointer;padding:0.4rem 0">{{ list.title }}: {{ answers[list.key]|default([])|length }}</summary>
+      <ul class="stack stack--sm">
+        {% for person in answers[list.key]|default([]) %}
+        <li class="subcard stack stack--sm">
+          <div class="row row--between">
+            <span class="small">
+              <a href="/staff/applications/{{ person.applicationId }}" style="color:var(--color-accent);font-weight:600">{{ person.name }}</a>
+              {% if person.faculty %}<span class="muted xs"> · {{ person.faculty }}</span>{% endif %}
+            </span>
+            {% if manage %}
+            <button type="button" class="btn btn--sm {{ 'btn--ghost' if not person.attended else 'btn--primary' }}" style="{% if person.attended %}background:var(--color-brand-green-soft);color:var(--color-ok);border-color:var(--color-ok){% endif %}" aria-pressed="{{ 'true' if person.attended else 'false' }}" aria-label="Явка: {{ person.name }}" data-post-url="/api/staff/assessment/attend" data-post-body='{{ {"applicationId": person.applicationId, "attended": not person.attended}|tojson }}'>{{ 'Пришёл ✓' if person.attended else 'Пришёл?' }}</button>
+            {% endif %}
+          </div>
+          <div class="row row--wrap">
+            {{ hw_links(person.homeworkLinks, person.name) }}
+            {% if manage %}{{ move_form(person, session.id) }}{% endif %}
+          </div>
+        </li>
+        {% else %}
+        <li class="muted small">Никого.</li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endfor %}
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Не в подгруппе: {{ unassigned|length }}</h2>
+    <p class="muted small">Записавшиеся на это время. Кандидаты без выбора времени и очередь резерва сюда не попадают. Сверху — отмеченные «пришёл». Положили в подгруппу — отметка «пришёл» ставится сама.</p>
+    <ul class="stack stack--sm">
+      {% for person in unassigned %}
+      {% set answer_text = [person.faculty, answer_labels.get(person.answer, 'не ответил(а)') if person.answer else 'не ответил(а)']|select|join(' · ') %}
+      <li class="subcard stack stack--sm">
+        <span class="small"><strong>{{ person.name }}</strong> <span class="muted xs">· {{ answer_text }}</span></span>
+        <div class="row row--wrap">
+          {{ hw_links(person.homeworkLinks, person.name) }}
+          {% if manage %}
+          <button type="button" class="btn btn--sm btn--ghost" style="{% if person.attended %}background:var(--color-brand-green-soft);color:var(--color-ok);border-color:var(--color-ok){% endif %}" aria-pressed="{{ 'true' if person.attended else 'false' }}" data-post-url="/api/staff/assessment/attend" data-post-body='{{ {"applicationId": person.applicationId, "attended": not person.attended}|tojson }}'>{{ 'Пришёл ✓' if person.attended else 'Пришёл?' }}</button>
+          {% if groups %}
+          <label class="field">
+            <span class="sr-only">В подгруппу: {{ person.name }}</span>
+            <select class="select select--sm" aria-label="В подгруппу: {{ person.name }}" data-post-change="/api/staff/assessment/member" data-post-field="groupId" data-post-body='{{ {"applicationId": person.applicationId}|tojson }}'>
+              <option value="" selected disabled>В подгруппу…</option>
+              {% for option in groups if not option.faculty or option.faculty == person.faculty %}
+              <option value="{{ option.id }}">{{ option.title }}{% if option.faculty %} · {{ option.faculty }}{% endif %}</option>
+              {% endfor %}
+            </select>
+          </label>
+          {% endif %}
+          {{ move_form(person, session.id) }}
+          {% endif %}
+        </div>
+      </li>
+      {% else %}
+      <li class="muted small">Все распределены.</li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <div class="row row--between">
+    <h2 class="font-display" style="font-size:1.5rem">Подгруппы: {{ groups|length }}</h2>
+    {% if manage %}<button type="button" class="btn btn--primary btn--sm" data-reveal-target="#group-form-new" aria-expanded="false">{{ icon('plus', 'icon') }} Новая подгруппа</button>{% endif %}
+  </div>
+  {% if manage %}
+  <section id="group-form-new" class="card" hidden>
+    <h3 class="card-title card-title--sm">Новая подгруппа</h3>
+    {% set group = none %}
+    {% set session_id = session.id %}
+    {% set faculties = session.faculties|default([]) %}
+    {% set reserve = session.reserve|default(false) %}
+    {% set pool = experts %}
+    {% set suggested_title = 'Подгруппа ' ~ (groups|length + 1) %}
+    {% include "staff/assessment/_group_form.html.j2" %}
+  </section>
+  {% endif %}
+
+  {% if not groups %}
+  <p class="card muted small">Подгрупп пока нет. Создайте их и разложите пришедших — кандидат подгрупп не видит.</p>
+  {% endif %}
+
+  <div class="grid-2">
+    {% for group in groups %}
+    <article class="group-card">
+      <header class="group-card-head">
+        <div class="min-w-0">
+          <h3 class="font-display" style="font-size:1.3rem">{{ group.title }}</h3>
+          <p class="muted small">{{ group.faculty or ('Резерв — все факультеты' if session.reserve else 'Общая подгруппа — создана ранее') }}</p>
+          <p class="muted small">{{ group.experts|map(attribute='name')|join(', ') if group.experts else 'Эксперты не назначены' }}</p>
+        </div>
+        <span class="tag tag--muted">{{ group.people|length }} чел. · оценено {{ group.done }}</span>
+      </header>
+      <ol class="stack stack--sm">
+        {% for person in group.people %}
+        <li class="subcard stack stack--sm">
+          <span class="small"><span class="muted xs">{{ loop.index }}</span> {{ person.name }}{% if person.faculty %} <span class="muted xs">· {{ person.faculty }}</span>{% endif %}</span>
+          <div class="row row--wrap">
+            {{ hw_links(person.homeworkLinks, person.name) }}
+            {% if manage %}
+            <label class="field">
+              <span class="sr-only">Подгруппа: {{ person.name }}</span>
+              <select class="select select--sm" aria-label="Подгруппа: {{ person.name }}" data-post-change="/api/staff/assessment/member" data-post-field="groupId" data-post-body='{{ {"applicationId": person.applicationId}|tojson }}'>
+                {% for option in groups if not option.faculty or option.faculty == person.faculty %}
+                <option value="{{ option.id }}"{% if option.id == group.id %} selected{% endif %}>{{ option.title }}{% if option.faculty %} · {{ option.faculty }}{% endif %}</option>
+                {% endfor %}
+                <option value="">Убрать из подгруппы</option>
+              </select>
+            </label>
+            {% endif %}
+          </div>
+        </li>
+        {% else %}
+        <li class="muted small">Пока никого.</li>
+        {% endfor %}
+      </ol>
+      {% if manage and group.people %}
+      <details class="stack stack--sm">
+        <summary class="muted small" style="cursor:pointer">Перенести кого-то из подгруппы на другое время…</summary>
+        {% for person in group.people %}
+        <div class="subcard stack stack--sm">
+          <span class="small strong">{{ person.name }}</span>
+          {{ move_form(person, session.id) }}
+        </div>
+        {% endfor %}
+      </details>
+      {% endif %}
+      <div class="grid-2" style="margin-top:auto">
+        <a class="btn btn--primary" href="/staff/assessment/{{ group.id }}" style="grid-column:1/-1">Экран подгруппы {{ icon('chevron-right', 'icon') }}</a>
+        {% if manage %}
+        <button type="button" class="btn btn--ghost btn--sm" data-reveal-target="#edit-group-{{ group.id }}" aria-expanded="false">{{ icon('pencil', 'icon') }} Изменить</button>
+        <button type="button" class="btn btn--ghost btn--sm" data-post-url="/api/staff/assessment/group-delete" data-post-body='{{ {"id": group.id}|tojson }}' data-post-confirm="Удалить «{{ group.title }}»? {{ 'Кандидаты (' ~ group.people|length ~ ') станут нераспределёнными. Начатые оценки сохранятся.' if group.people else 'В подгруппе никого нет.' }}">{{ icon('trash', 'icon') }} Удалить</button>
+        {% endif %}
+      </div>
+      {% if manage %}
+      <div id="edit-group-{{ group.id }}" class="subcard" hidden>
+        {% set g = group %}
+        {% set session_id = session.id %}
+        {% set faculties = session.faculties|default([]) %}
+        {% set reserve = session.reserve|default(false) %}
+        {% set pool = experts %}
+        {% set suggested_title = group.title %}
+        {% set group = g %}
+        {% include "staff/assessment/_group_form.html.j2" %}
+      </div>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+
+  {% if manage and no_faculty %}
+  <section class="card">
+    <h2 class="card-title">Без факультета: {{ no_faculty|length }}</h2>
+    <p class="muted small">Отправили анкету, но факультет не указали — в приглашение по факультетам не попадают. Отметьте, кого пригласить на этот сбор.</p>
+    <form class="stack" method="post" action="/api/staff/assessment/invite" data-action="/api/staff/assessment/invite" data-success="reload" data-notice-scope>
+      <input type="hidden" name="sessionId" value="{{ session.id }}">
+      <div class="grid-2">
+        {% for person in no_faculty %}
+        <label class="check">
+          <input type="checkbox" name="applicationIds" value="{{ person.applicationId }}" class="check-input">
+          <span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span>
+          <span class="check-label">{{ person.name }}</span>
+        </label>
+        {% endfor %}
+      </div>
+      <div data-notice></div>
+      <button type="submit" class="btn btn--primary btn--inline">{{ icon('mail', 'icon') }} Пригласить отмеченных</button>
+    </form>
+  </section>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

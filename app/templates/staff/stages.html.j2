@@ -1,0 +1,59 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Этапы" %}
+{% set current_path = current_path|default('/staff/stages') %}
+{% from "staff/_ui.html.j2" import icon, admin_nav %}
+{% block page_id %}staff-stages{% endblock %}
+{% block content %}
+{% set payload = data|default({}) %}
+{% set season = payload.season|default(season|default(none)) %}
+{% set stages = season.stages if season else [] %}
+{% set states = {
+  'upcoming': {'label': 'Скоро', 'tone': 'pill--muted'},
+  'open': {'label': 'Открыт', 'tone': 'pill--done'},
+  'closed': {'label': 'Закрыт', 'tone': 'pill--danger'}
+} %}
+{% set modes = [{'key': 'AUTO', 'label': 'По датам'}, {'key': 'OPEN', 'label': 'Открыт'}, {'key': 'CLOSED', 'label': 'Закрыт'}] %}
+<div class="page page--narrow">
+  {{ admin_nav(nav|default(none), current_path) }}
+  <div class="page-head">
+    <h1 class="font-display">Этапы</h1>
+    <p class="page-lead">По датам этапы открываются и закрываются сами. «Открыт» и «Закрыт» — ручное решение поверх дат. Время — по Москве.</p>
+  </div>
+  <div data-notice></div>
+  {% for stage in stages %}
+  {% set state_info = states.get(stage.state, states.upcoming) %}
+  <form class="card" method="post" action="/api/staff/stages/update" data-action="/api/staff/stages/update" data-success="reload" data-notice-scope>
+    <input type="hidden" name="stageId" value="{{ stage.id }}">
+    <div class="row row--between">
+      <h2 class="strong" style="font-size:1.05rem">{{ stage.title }}</h2>
+      <span class="pill {{ state_info.tone }}">{{ state_info.label }}</span>
+    </div>
+    <div class="form-grid form-grid--2">
+      <label class="field"><span class="field-label">Открывается, по Москве</span><input class="input" type="datetime-local" name="opensAt" value="{{ stage.opensAt|msk_input_value }}" data-type="msk-datetime-optional"></label>
+      <label class="field"><span class="field-label">Закрывается, по Москве</span><input class="input" type="datetime-local" name="closesAt" value="{{ stage.closesAt|msk_input_value }}" data-type="msk-datetime-optional"></label>
+    </div>
+    <div role="radiogroup" aria-label="Режим" class="tablist" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr))">
+      {% for mode in modes %}
+      <label class="tab" style="justify-content:center;cursor:pointer">
+        <input type="radio" name="mode" value="{{ mode.key }}" class="sr-only peer"{% if stage.mode == mode.key or (not stage.mode and mode.key == 'AUTO') %} checked{% endif %}>
+        <span>{{ mode.label }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    <label class="field">
+      <span class="field-label">{{ 'Пояснение к ДЗ для мастеров — необязательно' if stage.kind == 'HOMEWORK' else 'Пояснение для кандидатов' }}</span>
+      <textarea class="textarea" name="description" rows="4" maxlength="5000" placeholder="{{ 'На что смотреть при проверке ДЗ' if stage.kind == 'HOMEWORK' else ('Что за этап: очный, групповой, сколько длится, что взять с собой' if stage.kind == 'ASSESSMENT' else 'Необязательно') }}">{{ stage.description|default('') }}</textarea>
+      {% if stage.kind == 'HOMEWORK' %}
+      <span class="field-hint">Задания ДЗ — вопросы раздела «Домашнее задание» в «Анкета и оценка»: кандидат прикрепляет ссылки на работы последним шагом анкеты. Даты этого этапа на кандидатов не влияют. Этот текст видят только мастера в карточке ДЗ.</span>
+      {% elif stage.kind == 'ASSESSMENT' %}
+      <span class="field-hint">Кандидаты видят это в кабинете. Корпус, аудитория и время у каждой группы свои — их задают и рассылают в «Центре оценки».</span>
+      {% endif %}
+    </label>
+    <div data-notice></div>
+    <div><button type="submit" class="btn btn--ghost btn--sm">Сохранить</button></div>
+  </form>
+  {% else %}
+  <p class="empty-state">Сезон и этапы ещё не заведены.</p>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,113 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Сообщения" %}
+{% set current_path = current_path|default('/staff/messages') %}
+{% from "staff/_ui.html.j2" import icon, avatar %}
+{% block page_id %}staff-messages{% endblock %}
+{% block content %}
+{% set list_data = list|default({}) %}
+{% set rows = list_data.rows|default(list_data.threads|default([])) %}
+{% set selected = thread_id|default(thread.id if thread else (id_query|default(''))) %}
+{% set query = q|default('') %}
+{% set selected_row = namespace(row=none) %}
+{% for row in rows %}{% if row.id == selected %}{% set selected_row.row = row %}{% endif %}{% endfor %}
+{% set thread_data = thread|default(none) %}
+
+{% set status_labels = {'none': 'без анкеты', 'draft': 'анкета: черновик', 'submitted': 'анкета отправлена'} %}
+<div class="page{% if selected %} has-thread{% endif %}" style="padding-bottom:1.25rem">
+  <div class="messages-head{% if selected %} hide-on-mobile{% endif %}">
+    <h1 class="font-display">Сообщения</h1>
+    <p class="page-lead">Переписка с кандидатами: что они пишут на сайте и боту, что отвечает бот и что пишете вы. Ваш ответ кандидат получит от бота.</p>
+  </div>
+
+  <div class="messenger">
+    <aside class="messenger-list{% if selected %} hide-on-mobile{% endif %}">
+      <label class="search-box" style="margin:0.75rem">
+        <span class="sr-only">Поиск</span>
+        {{ icon('search', 'icon') }}
+        <input type="search" class="input" placeholder="Поиск по имени или Telegram" value="{{ query }}" data-search-debounce="q" aria-label="Поиск по имени или Telegram">
+      </label>
+      <ul class="messenger-threads">
+        {% for row in rows %}
+        <li>
+          <a class="thread-row{% if selected == row.id %} is-active{% endif %}" href="/staff/messages?thread={{ row.id }}{% if query %}&q={{ query|urlencode }}{% endif %}">
+            {{ avatar(row.id, row.initials|default(row.name|initials_of)) }}
+            <span class="thread-body">
+              <span class="thread-top">
+                <span class="thread-name">{{ row.name }}</span>
+                <span class="muted xs nowrap">{{ row.lastMessageAt|msk_time if row.lastMessageAt|msk_is_today else row.lastMessageAt|msk_format('d MMM') }}</span>
+              </span>
+              <span class="thread-top" style="align-items:center">
+                <span class="thread-preview">{% if row.lastAuthor == 'STAFF' %}Вы: {% endif %}{{ row.lastText }}</span>
+                {% if row.unread %}<span class="thread-dot" aria-label="новое"></span>{% endif %}
+              </span>
+              <span class="muted xs block truncate">{% if row.telegramUsername %}@{{ row.telegramUsername }} · {% endif %}{{ status_labels.get(row.applicationStatus, row.applicationStatus) }}</span>
+            </span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if list is defined and list and not rows %}
+      <p class="muted small center" style="padding:1.5rem">{{ 'Никого не нашли.' if query else 'Кандидаты ещё ничего не писали.' }}</p>
+      {% endif %}
+    </aside>
+
+    <section class="chat-pane" data-thread-pane{% if selected %} data-thread-id="{{ selected }}"{% endif %}{% if selected and not (thread_data and thread_data.messages) %} data-thread-initialize="1"{% endif %} data-poll-thread="{{ selected if selected else '' }}">
+      {% if selected %}
+      <header class="chat-head">
+        <a class="icon-btn" href="/staff/messages" aria-label="К списку">{{ icon('chevron-left', 'icon') }}</a>
+        {% set header_name = (thread_data.name if thread_data and thread_data.name else (thread_data.candidate.name if thread_data and thread_data.candidate else (selected_row.row.name if selected_row.row else 'Переписка'))) %}
+        {% set header_initials = selected_row.row.initials if selected_row.row else header_name|initials_of %}
+        {{ avatar(selected, header_initials, none) }}
+        <div class="min-w-0" style="flex:1">
+          <p class="strong truncate">{{ header_name }}</p>
+          <p class="muted xs truncate">
+            {% if thread_data and (thread_data.telegramUsername or (thread_data.candidate and thread_data.candidate.telegramUsername)) %}@{{ thread_data.telegramUsername or thread_data.candidate.telegramUsername }} · {% endif %}
+            {% if thread_data and thread_data.application and thread_data.application.status == 'SUBMITTED' %}
+              <a class="link" href="/staff/applications/{{ thread_data.application.id }}?from=all">открыть анкету</a>
+            {% elif thread_data and thread_data.application %}анкета: черновик
+            {% else %}без анкеты{% endif %}
+          </p>
+        </div>
+      </header>
+      <div class="chat-messages" data-chat-messages>
+        {% set messages = thread_data.messages|default([]) if thread_data else [] %}
+        {% if not messages %}
+        <p class="muted small center" style="margin:auto">Загружаем переписку…</p>
+        {% else %}
+        {% set ns_day = namespace(prev='') %}
+        {% for message in messages %}
+          {% set day_key = message.createdAt|msk_day_key %}
+          {% if day_key != ns_day.prev %}
+          {% set ns_day.prev = day_key %}
+          <p class="chat-day">{{ message.createdAt|msk_format('EEEE, d MMMM') }}</p>
+          {% endif %}
+          {% set mine = message.author == 'STAFF' %}
+          <div class="chat-bubble-wrap{% if mine %} is-mine{% endif %}" data-message-id="{{ message.id }}">
+            <div class="chat-bubble{% if mine %} is-mine{% endif %}{% if message.author == 'BOT' %} is-bot{% endif %}">
+              {% if message.author == 'BOT' or mine %}
+              <p class="chat-author">{% if message.author == 'BOT' %}Бот{% else %}{{ message.authorName or 'Вы' }}{% endif %}</p>
+              {% endif %}
+              <p style="margin:0;white-space:pre-line">{{ message.text }}</p>
+              <p class="chat-time">{% if message.via == 'TELEGRAM' %}через Telegram · {% endif %}{{ message.createdAt|msk_time }}</p>
+            </div>
+          </div>
+        {% endfor %}
+        {% endif %}
+      </div>
+      <form class="chat-form" method="post" action="/api/staff/messages/send" data-action="/api/staff/messages/send" data-thread-form data-thread-id="{{ selected }}" data-success="custom" data-notice-scope>
+        <input type="hidden" name="threadId" value="{{ selected }}">
+        <div class="chat-form-row">
+          <label class="sr-only" for="chat-input">Сообщение кандидату</label>
+          <textarea id="chat-input" name="text" rows="1" maxlength="4000" required placeholder="Сообщение кандидату" aria-label="Сообщение кандидату"></textarea>
+          <button type="submit" class="chat-send" aria-label="Отправить">{{ icon('send', 'icon') }}</button>
+        </div>
+        <div data-notice></div>
+        <p class="muted xs" style="padding:0 0.25rem">{% if thread_data and thread_data.hasTelegram %}Придёт кандидату от бота с подписью «Организаторы ША».{% else %}Telegram не привязан — кандидат увидит ответ на сайте.{% endif %}</p>
+      </form>
+      {% else %}
+      <p class="muted small center" style="margin:auto;padding:1.5rem">Выберите переписку слева.</p>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

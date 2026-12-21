@@ -1,0 +1,33 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Все анкеты" %}
+{% set current_path = current_path|default('/staff/all') %}
+{% from "staff/_ui.html.j2" import icon, notice_slot %}
+{% block page_id %}staff-all{% endblock %}
+{% block content %}
+{% set summary_data = summary|default({}) %}
+{% set unassigned = summary_data.unassigned|default(0) %}
+<div class="page">
+  <div class="page-head-row">
+    <div class="page-head">
+      <h1 class="font-display">Все анкеты</h1>
+      <p class="page-lead">Все анкеты и оценки по ним — посмотрите, как проверяют другие. Менять можно только свои, они отмечены полосой слева.</p>
+    </div>
+    {% if can_assign and unassigned > 0 %}
+    <form class="stack stack--sm action-form" method="post" action="/api/staff/applications/assign-all" data-action="/api/staff/applications/assign-all" data-success="reload" data-action-scope>
+      <button type="submit" class="btn btn--primary btn--inline">
+        {{ icon('sparkles', 'icon') }} Распределить нераспределённые ({{ unassigned }})
+      </button>
+      {{ notice_slot() }}
+    </form>
+    {% endif %}
+  </div>
+  {{ notice_slot('assign-all') }}
+
+  {% set scope = 'all' %}
+  {% set stage = 'APPLICATION' %}
+  {% set query = q|default('') %}
+  {% set faculty = faculty|default('') %}
+  {% set filter = filter|default('all') %}
+  {% include "staff/_application_list.html.j2" %}
+</div>
+{% endblock %}

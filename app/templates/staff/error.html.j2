@@ -1,0 +1,22 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Ошибка" %}
+{% set current_path = current_path|default('/staff') %}
+{% from "staff/_ui.html.j2" import icon %}
+{% block page_id %}staff-error{% endblock %}
+{% block content %}
+<div class="page page--narrow">
+  <div class="card" role="alert">
+    <h1 class="font-display">{% if error_status == 403 %}Нет доступа{% elif error_status == 404 %}Страница не найдена{% else %}Что-то пошло не так{% endif %}</h1>
+    <p class="notice notice--error" role="status">
+      {% if error_message is defined and error_message %}{{ error_message }}
+      {% elif error_status == 403 %}Недостаточно прав для этого раздела. Если доступ нужен по работе — попросите тех.админа выдать роль в «Админка → Люди».
+      {% elif error_status == 404 %}Такой страницы нет или запись удалена.
+      {% else %}Не удалось открыть раздел. Попробуйте обновить страницу.{% endif %}
+    </p>
+    <div class="row">
+      <a class="btn btn--primary btn--inline" href="/staff">{{ icon('arrow-left', 'icon') }} В кабинет</a>
+      <a class="btn btn--ghost btn--inline" href="/">На сайт</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

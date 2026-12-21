@@ -1,0 +1,357 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Сайт" %}
+{% set current_path = current_path|default('/staff/admin/site') %}
+{% from "staff/_ui.html.j2" import icon, admin_nav %}
+{% block page_id %}staff-admin-site{% endblock %}
+{% block scripts %}
+<script type="module">
+  (function () {
+    const kit = window.StaffKit;
+    const form = document.getElementById("site-form");
+    if (!form || !kit) return;
+    const statusEl = document.querySelector("[data-site-status]");
+    const saveBtn = document.querySelector("[data-site-save]");
+    let baseline = serialize();
+    let dirty = false;
+
+    function serialize() {
+      const data = new FormData(form);
+      const parts = [];
+      for (const [key, value] of data.entries()) parts.push([key, String(value)]);
+      parts.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+      return JSON.stringify(parts);
+    }
+    function refreshStatus() {
+      dirty = serialize() !== baseline;
+      if (statusEl) {
+        statusEl.textContent = dirty ? "Есть несохранённые изменения." : "Всё сохранено.";
+        statusEl.className = `small ${dirty ? "text-danger" : "muted"}`;
+      }
+      if (saveBtn) saveBtn.disabled = !dirty;
+    }
+    form.addEventListener("input", refreshStatus);
+    form.addEventListener("change", refreshStatus);
+    form.addEventListener("staff:changed", refreshStatus);
+    refreshStatus();
+
+    function ensureList(body, name) {
+      const path = name.split(/\[|\]/).filter(Boolean).map((part) => (/^\d+$/.test(part) ? Number(part) : part));
+      const kitSet = kit.formValues;
+      // создаём пустой массив по пути, если элементов списка нет
+      let cursor = body;
+      for (let i = 0; i < path.length; i++) {
+        const key = path[i];
+        if (i === path.length - 1) {
+          if (!(key in cursor)) cursor[key] = [];
+        } else {
+          if (!(key in cursor) || typeof cursor[key] !== "object" || cursor[key] === null) cursor[key] = /^\d+$/.test(String(path[i + 1])) ? [] : {};
+          cursor = cursor[key];
+        }
+      }
+    }
+
+    function locate(field) {
+      const panel = field.closest("[data-tab-panel]");
+      const where = panel?.dataset.sectionLabel || "Сайт";
+      return `${where}: ${field.dataset.siteLabel || field.name.replace(/\[.*\]/g, "")}`;
+    }
+
+    function validate() {
+      let problem = null;
+      const fail = (field, message) => {
+        if (!problem) problem = { field, message: `${locate(field)} — ${message}` };
+        field.setAttribute("aria-invalid", "true");
+      };
+      form.querySelectorAll("[data-site-required]").forEach((field) => {
+        if (!field.value.trim()) fail(field, field.dataset.siteRequired || "заполните поле.");
+      });
+      form.querySelectorAll("[data-site-max]").forEach((field) => {
+        const max = Number(field.dataset.siteMax);
+        if (field.value.length > max) fail(field, `слишком длинно: до ${max} знаков.`);
+      });
+      form.querySelectorAll("[data-site-url]").forEach((field) => {
+        const value = field.value.trim();
+        if (value && !/^https:\/\/\S+$/.test(value)) fail(field, "ссылка должна начинаться с https://");
+      });
+      form.querySelectorAll("[data-site-email]").forEach((field) => {
+        const value = field.value.trim();
+        if (value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(field, "почта указана неверно.");
+      });
+      if (problem) {
+        const panel = problem.field.closest("[data-tab-panel]");
+        const key = panel?.dataset.tabPanel;
+        if (key) document.querySelector(`[data-tabs] [data-tab="${CSS.escape(key)}"]`)?.click();
+        problem.field.focus({ preventScroll: true });
+        problem.field.scrollIntoView({ block: "center" });
+        statusEl.textContent = problem.message;
+        statusEl.className = "small text-danger";
+        return false;
+      }
+      form.querySelectorAll("[aria-invalid]").forEach((field) => field.removeAttribute("aria-invalid"));
+      return true;
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!validate()) return;
+      if (form.dataset.pending === "1") return;
+      form.dataset.pending = "1";
+      saveBtn.disabled = true;
+      saveBtn.classList.add("is-busy");
+      statusEl.textContent = "Сохраняем…";
+      statusEl.className = "small muted";
+      const body = kit.formValues(form);
+      form.querySelectorAll("[data-list][data-list-name]").forEach((list) => ensureList(body, list.dataset.listName));
+      const result = await kit.apiFetch("/api/admin/site/save", { method: "POST", body });
+      form.dataset.pending = "0";
+      saveBtn.classList.remove("is-busy");
+      if (!result.ok) {
+        statusEl.textContent = result.data?.message || "Не удалось сохранить.";
+        statusEl.className = "small text-danger";
+        saveBtn.disabled = false;
+        kit.toast(result.data?.message || "Не удалось сохранить.", "error");
+        return;
+      }
+      baseline = serialize();
+      dirty = false;
+      saveBtn.disabled = true;
+      statusEl.textContent = result.data?.message || "Всё сохранено.";
+      statusEl.className = "small text-ok";
+      kit.toast(result.data?.message || "Сохранено.", "ok");
+    });
+    window.addEventListener("beforeunload", (event) => {
+      if (!dirty) return;
+      event.preventDefault();
+      event.returnValue = "";
+    });
+    document.addEventListener("click", (event) => {
+      const link = event.target.closest("a[href]");
+      if (!link || !dirty) return;
+      if (link.target === "_blank") return;
+      if (!window.confirm("Есть несохранённые изменения. Уйти без сохранения?")) event.preventDefault();
+    });
+  })();
+</script>
+{% endblock %}
+{% block content %}
+{% set payload = data|default({}) %}
+{% set content = payload.content|default(content|default({})) %}
+{% set section_labels = {
+  'hero': 'Первый экран', 'about': 'О Школе', 'selection': 'Отбор', 'program': 'Программа',
+  'people': 'Люди', 'history': 'История', 'venue': 'Место и даты', 'faq': 'Вопросы', 'contacts': 'Контакты'
+} %}
+{% set section_keys = ['hero', 'about', 'selection', 'program', 'people', 'history', 'venue', 'faq', 'contacts'] %}
+{% set step_labels = {'APPLICATION': 'Анкета', 'HOMEWORK': 'Домашнее задание', 'ASSESSMENT': 'Центр оценки', 'INTERVIEW': 'Собеседование', 'RESULTS': 'Итоги'} %}
+{% set TONES = ['bg-brand-orange-soft', 'bg-brand-purple-soft', 'bg-brand-green-soft', 'bg-brand-yellow-soft'] %}
+
+{% macro photo_field(prefix, alt, label) %}
+<div class="photo-card" data-photo-card data-list-item>
+  <img src="/media/site/{{ alt.id }}/480.webp" alt="{{ alt.alt }}" loading="lazy">
+  <div class="stack stack--sm" style="flex:1;min-width:0">
+    <input class="input input--sm" name="{{ prefix }}[alt]" value="{{ alt.alt }}" maxlength="160" placeholder="Что на фото" aria-label="Что на фото">
+    <input type="hidden" name="{{ prefix }}[id]" value="{{ alt.id }}">
+    <div class="row">
+      <button type="button" class="icon-btn" data-list-move="-1" aria-label="Фото раньше">{{ icon('arrow-up', 'icon icon-sm') }}</button>
+      <button type="button" class="icon-btn" data-list-move="1" aria-label="Фото позже">{{ icon('arrow-down', 'icon icon-sm') }}</button>
+      <button type="button" class="icon-btn is-danger" data-list-remove aria-label="Убрать фото">{{ icon('trash', 'icon icon-sm') }}</button>
+    </div>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro photo_list(container_id, prefix, photos, max, label, single=False) %}
+<div class="stack stack--sm">
+  <p class="small strong">{{ label }} <span class="muted" style="font-weight:400">· до {{ max }}</span></p>
+  <div class="{{ 'stack' if single else 'photo-grid' }}" id="{{ container_id }}" data-photo-list data-photo-prefix="{{ prefix }}"{% if single %} data-photo-mode="single"{% else %} data-list data-list-name="{{ prefix }}"{% endif %}>
+    {% for photo in photos %}
+      {% if single %}
+      <div class="photo-card" data-photo-card data-list-item>
+        <img src="/media/site/{{ photo.id }}/480.webp" alt="{{ photo.alt }}" loading="lazy">
+        <div class="stack stack--sm" style="flex:1;min-width:0">
+          <input class="input input--sm" name="{{ prefix }}[alt]" value="{{ photo.alt }}" maxlength="160" placeholder="Что на фото" aria-label="Что на фото">
+          <input type="hidden" name="{{ prefix }}[id]" value="{{ photo.id }}">
+          <button type="button" class="link" data-photo-clear>Убрать</button>
+        </div>
+      </div>
+      {% else %}
+      {{ photo_field(prefix ~ '[' ~ loop.index0 ~ ']', photo, label) }}
+      {% endif %}
+    {% endfor %}
+  </div>
+  <label class="upload-box">
+    {{ icon('image', 'icon') }}
+    <span>{{ 'Загрузить фото — JPEG, PNG или WebP, до 15 МБ' if single else 'Загрузить фото — можно несколько сразу' }}</span>
+    <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/*" class="sr-only" data-photo-input="#{{ container_id }}"{% if not single %} multiple{% endif %}>
+  </label>
+</div>
+{% endmacro %}
+
+{% macro list_controls() %}
+<button type="button" class="icon-btn" data-list-move="-1" aria-label="Выше">{{ icon('arrow-up', 'icon icon-sm') }}</button>
+<button type="button" class="icon-btn" data-list-move="1" aria-label="Ниже">{{ icon('arrow-down', 'icon icon-sm') }}</button>
+<button type="button" class="icon-btn is-danger" data-list-remove aria-label="Убрать">{{ icon('trash', 'icon icon-sm') }}</button>
+{% endmacro %}
+
+<div class="page page--mid" style="padding-bottom:2rem">
+  {{ admin_nav(nav|default(none), current_path) }}
+  <div class="page-head-row">
+    <div class="page-head">
+      <h1 class="font-display">Сайт</h1>
+      <p class="page-lead">Тексты главной страницы. Пустой раздел на сайте не показывается. Даты этапов берутся из <a class="link" href="/staff/stages">«Этапов»</a>.</p>
+    </div>
+    <a class="btn btn--ghost btn--sm" href="/" target="_blank" rel="noopener">Открыть сайт {{ icon('external', 'icon') }}</a>
+  </div>
+
+  <form id="site-form" method="post" action="/api/admin/site/save" novalidate>
+    <div class="split" style="grid-template-columns:200px minmax(0,1fr)">
+      <nav class="tablist" role="tablist" aria-label="Разделы сайта" data-tabs data-tab-scope="#site-panels" style="flex-direction:column;align-self:start">
+        {% for key in section_keys %}
+        <button type="button" role="tab" class="tab" data-tab="{{ key }}" aria-selected="{{ 'true' if key == 'hero' else 'false' }}" style="justify-content:space-between">{{ section_labels[key] }}</button>
+        {% endfor %}
+      </nav>
+
+      <div id="site-panels" class="stack stack--lg">
+        {# hero #}
+        <section class="card" data-tab-panel="hero" data-section-label="Первый экран">
+          <h2 class="card-title card-title--sm">Первый экран</h2>
+          <label class="field"><span class="field-label">Подзаголовок</span>
+            <textarea class="textarea" name="hero[tagline]" rows="2" maxlength="160" data-site-max="160" data-site-label="Подзаголовок">{{ content.hero.tagline|default('') }}</textarea>
+            <span class="field-hint">Под названием Школы. До 20 слов: что это и зачем подаваться.</span>
+          </label>
+        </section>
+
+        {# about #}
+        <section class="card" data-tab-panel="about" data-section-label="О Школе" hidden>
+          <h2 class="card-title card-title--sm">О Школе</h2>
+          <label class="field"><span class="field-label">Заголовок</span><input class="input" name="about[title]" maxlength="80" value="{{ content.about.title|default('') }}"></label>
+          <label class="field"><span class="field-label">Текст</span><textarea class="textarea" name="about[text]" rows="6" maxlength="900" data-site-max="900">{{ content.about.text|default('') }}</textarea><span class="field-hint">Проявляется по словам, пока читают. Два-три абзаца — уже много.</span></label>
+          <p class="small strong">Тезисы-наклейки</p>
+          <div class="stack stack--sm" data-list data-list-name="about[points]" id="list-about-points">
+            {% for point in content.about.points|default([]) %}
+            <div class="row row--nowrap" data-list-item>
+              <textarea class="textarea" rows="2" maxlength="140" style="flex:1;min-height:2.75rem" name="about[points][{{ loop.index0 }}]" aria-label="Тезис {{ loop.index }}">{{ point }}</textarea>
+              <span class="row" style="gap:0.1rem">{{ list_controls() }}</span>
+            </div>
+            {% endfor %}
+          </div>
+          <template id="tpl-about-points"><div class="row row--nowrap" data-list-item><textarea class="textarea" rows="2" maxlength="140" style="flex:1;min-height:2.75rem" name="about[points][__INDEX__]" aria-label="Тезис"></textarea><span class="row" style="gap:0.1rem">{{ list_controls() }}</span></div></template>
+          <button type="button" class="btn btn--ghost btn--sm" style="align-self:flex-start" data-list-add="#list-about-points" data-list-template="#tpl-about-points"{% if content.about.points|default([])|length >= 4 %} disabled{% endif %}>{{ icon('plus', 'icon') }} Добавить тезис</button>
+        </section>
+
+        {# selection #}
+        <section class="card" data-tab-panel="selection" data-section-label="Отбор" hidden>
+          <h2 class="card-title card-title--sm">Отбор</h2>
+          <label class="field"><span class="field-label">Заголовок</span><input class="input" name="selection[title]" maxlength="80" value="{{ content.selection.title|default('') }}"></label>
+          <label class="field"><span class="field-label">Вступление</span><textarea class="textarea" name="selection[intro]" rows="2" maxlength="300">{{ content.selection.intro|default('') }}</textarea></label>
+          {% for kind, label in step_labels.items() %}
+          <label class="field"><span class="field-label">{{ label }}</span><textarea class="textarea" name="selection[steps][{{ kind }}]" rows="2" maxlength="300">{{ content.selection.steps[kind]|default('') if content.selection.steps is defined else '' }}</textarea><span class="field-hint">Что происходит на этом шаге. Даты подставятся сами.</span></label>
+          {% endfor %}
+        </section>
+
+        {# program #}
+        <section class="card" data-tab-panel="program" data-section-label="Программа" hidden>
+          <h2 class="card-title card-title--sm">Программа</h2>
+          <label class="field"><span class="field-label">Заголовок раздела</span><input class="input" name="program[title]" maxlength="80" value="{{ content.program.title|default('') }}"></label>
+          <div class="stack" data-list data-list-name="program[items]" id="list-program">
+            {% for item in content.program['items']|default([]) %}
+            <div class="subcard stack stack--sm" data-list-item>
+              <div class="row row--between"><span class="small strong">Пункт {{ loop.index }}</span><span class="row" style="gap:0.1rem">{{ list_controls() }}</span></div>
+              <input class="input" name="program[items][{{ loop.index0 }}][title]" value="{{ item.title }}" maxlength="60" data-site-required="нужен заголовок пункта." data-site-label="Пункт {{ loop.index }} — название" placeholder="Название — на лицевой стороне карточки">
+              <textarea class="textarea" rows="2" maxlength="240" name="program[items][{{ loop.index0 }}][text]" data-site-label="Пункт {{ loop.index }} — описание" placeholder="Описание — на обороте">{{ item.text }}</textarea>
+            </div>
+            {% endfor %}
+          </div>
+          <template id="tpl-program"><div class="subcard stack stack--sm" data-list-item><div class="row row--between"><span class="small strong">Пункт</span><span class="row" style="gap:0.1rem">{{ list_controls() }}</span></div><input class="input" name="program[items][__INDEX__][title]" maxlength="60" data-site-required="нужен заголовок пункта." placeholder="Название — на лицевой стороне карточки"><textarea class="textarea" rows="2" maxlength="240" name="program[items][__INDEX__][text]" placeholder="Описание — на обороте"></textarea></div></template>
+          <button type="button" class="btn btn--ghost btn--sm" style="align-self:flex-start" data-list-add="#list-program" data-list-template="#tpl-program"{% if content.program['items']|default([])|length >= 8 %} disabled{% endif %}>{{ icon('plus', 'icon') }} Добавить пункт программы</button>
+        </section>
+
+        {# people #}
+        <section class="card" data-tab-panel="people" data-section-label="Люди" hidden>
+          <h2 class="card-title card-title--sm">Люди</h2>
+          <label class="field"><span class="field-label">Заголовок раздела</span><input class="input" name="people[title]" maxlength="80" value="{{ content.people.title|default('') }}"></label>
+          <p class="muted small">Люди идут на сайте движущейся лентой. Первое фото — обложка; без фото вместо него маскот.</p>
+          <div class="stack" data-list data-list-name="people[items]" id="list-people">
+            {% for item in content.people['items']|default([]) %}
+            <div class="subcard stack stack--sm" data-list-item>
+              <div class="row row--between"><span class="small strong">Человек {{ loop.index }}</span><span class="row" style="gap:0.1rem">{{ list_controls() }}</span></div>
+              <div class="form-grid form-grid--2">
+                <label class="field"><span class="field-label">Имя</span><input class="input" name="people[items][{{ loop.index0 }}][name]" value="{{ item.name }}" maxlength="60" data-site-required="укажите имя." data-site-label="Человек {{ loop.index }} — имя"></label>
+                <label class="field"><span class="field-label">Роль — подпись</span><input class="input" name="people[items][{{ loop.index0 }}][role]" value="{{ item.role }}" maxlength="60" placeholder="Например, медиа"></label>
+              </div>
+              {{ photo_list('photos-person-' ~ loop.index0, 'people[items][' ~ loop.index0 ~ '][photos]', item.photos|default([]), 8, 'Фото') }}
+            </div>
+            {% endfor %}
+          </div>
+          <template id="tpl-people"><div class="subcard stack stack--sm" data-list-item><div class="row row--between"><span class="small strong">Новый человек</span><span class="row" style="gap:0.1rem">{{ list_controls() }}</span></div><div class="form-grid form-grid--2"><label class="field"><span class="field-label">Имя</span><input class="input" name="people[items][__INDEX__][name]" maxlength="60" data-site-required="укажите имя."></label><label class="field"><span class="field-label">Роль — подпись</span><input class="input" name="people[items][__INDEX__][role]" maxlength="60" placeholder="Например, медиа"></label></div><div class="stack stack--sm"><p class="small strong">Фото <span class="muted" style="font-weight:400">· до 8</span></p><div class="photo-grid" id="photos-person-__INDEX__" data-photo-list data-photo-prefix="people[items][__INDEX__][photos]" data-list data-list-name="people[items][__INDEX__][photos]"></div><label class="upload-box">{{ icon('image', 'icon') }}<span>Загрузить фото — можно несколько сразу</span><input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/*" class="sr-only" multiple data-photo-input="#photos-person-__INDEX__"></label></div></div></template>
+          <button type="button" class="btn btn--ghost btn--sm" style="align-self:flex-start" data-list-add="#list-people" data-list-template="#tpl-people"{% if content.people['items']|default([])|length >= 60 %} disabled{% endif %}>{{ icon('plus', 'icon') }} Добавить человека</button>
+        </section>
+
+        {# history #}
+        <section class="card" data-tab-panel="history" data-section-label="История" hidden>
+          <h2 class="card-title card-title--sm">История</h2>
+          <label class="field"><span class="field-label">Заголовок раздела</span><input class="input" name="history[title]" maxlength="80" value="{{ content.history.title|default('') }}"></label>
+          <div class="stack" data-list data-list-name="history[items]" id="list-history">
+            {% for item in content.history['items']|default([]) %}
+            <div class="subcard stack stack--sm" data-list-item>
+              <div class="row row--between"><span class="small strong">Событие {{ loop.index }}</span><span class="row" style="gap:0.1rem">{{ list_controls() }}</span></div>
+              <div class="form-grid form-grid--2">
+                <label class="field"><span class="field-label">Год</span><input class="input" name="history[items][{{ loop.index0 }}][year]" value="{{ item.year }}" maxlength="16" inputmode="numeric" data-site-required="укажите год." data-site-label="Событие {{ loop.index }} — год"></label>
+                <label class="field"><span class="field-label">Заголовок</span><input class="input" name="history[items][{{ loop.index0 }}][title]" value="{{ item.title }}" maxlength="80" data-site-required="укажите заголовок." data-site-label="Событие {{ loop.index }} — заголовок"></label>
+              </div>
+              <label class="field"><span class="field-label">Что было</span><textarea class="textarea" name="history[items][{{ loop.index0 }}][text]" rows="2" maxlength="300">{{ item.text }}</textarea></label>
+              {{ photo_list('photo-history-' ~ loop.index0, 'history[items][' ~ loop.index0 ~ '][photo]', [item.photo] if item.photo else [], 1, 'Фото события', true) }}
+            </div>
+            {% endfor %}
+          </div>
+          <template id="tpl-history"><div class="subcard stack stack--sm" data-list-item><div class="row row--between"><span class="small strong">Новое событие</span><span class="row" style="gap:0.1rem">{{ list_controls() }}</span></div><div class="form-grid form-grid--2"><label class="field"><span class="field-label">Год</span><input class="input" name="history[items][__INDEX__][year]" maxlength="16" inputmode="numeric" data-site-required="укажите год."></label><label class="field"><span class="field-label">Заголовок</span><input class="input" name="history[items][__INDEX__][title]" maxlength="80" data-site-required="укажите заголовок."></label></div><label class="field"><span class="field-label">Что было</span><textarea class="textarea" name="history[items][__INDEX__][text]" rows="2" maxlength="300"></textarea></label><div class="stack stack--sm"><p class="small strong">Фото события <span class="muted" style="font-weight:400">· до 1</span></p><div class="stack" id="photo-history-__INDEX__" data-photo-list data-photo-prefix="history[items][__INDEX__][photo]" data-photo-mode="single"></div><label class="upload-box">{{ icon('image', 'icon') }}<span>Загрузить фото</span><input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/*" class="sr-only" data-photo-input="#photo-history-__INDEX__"></label></div></div></template>
+          <button type="button" class="btn btn--ghost btn--sm" style="align-self:flex-start" data-list-add="#list-history" data-list-template="#tpl-history"{% if content.history['items']|default([])|length >= 40 %} disabled{% endif %}>{{ icon('plus', 'icon') }} Добавить событие</button>
+        </section>
+
+        {# venue #}
+        <section class="card" data-tab-panel="venue" data-section-label="Место и даты" hidden>
+          <h2 class="card-title card-title--sm">Место и даты</h2>
+          <label class="field"><span class="field-label">Заголовок</span><input class="input" name="venue[title]" maxlength="80" value="{{ content.venue.title|default('') }}"></label>
+          <div class="form-grid form-grid--2">
+            <label class="field"><span class="field-label">Место</span><input class="input" name="venue[place]" maxlength="120" value="{{ content.venue.place|default('') }}" placeholder="Где проходит Школа"></label>
+            <label class="field"><span class="field-label">Даты</span><input class="input" name="venue[dates]" maxlength="80" value="{{ content.venue.dates|default('') }}" placeholder="Например, 10-14 июля"></label>
+          </div>
+          <label class="field"><span class="field-label">Подробности</span><textarea class="textarea" name="venue[text]" rows="3" maxlength="400">{{ content.venue.text|default('') }}</textarea><span class="field-hint">Как добраться, что взять с собой.</span></label>
+          {{ photo_list('photos-venue', 'venue[photos]', content.venue.photos|default([]), 12, 'Фото места') }}
+        </section>
+
+        {# faq #}
+        <section class="card" data-tab-panel="faq" data-section-label="Вопросы" hidden>
+          <h2 class="card-title card-title--sm">Вопросы</h2>
+          <label class="field"><span class="field-label">Заголовок раздела</span><input class="input" name="faq[title]" maxlength="80" value="{{ content.faq.title|default('') }}"></label>
+          <div class="stack" data-list data-list-name="faq[items]" id="list-faq">
+            {% for item in content.faq['items']|default([]) %}
+            <div class="subcard stack stack--sm" data-list-item>
+              <div class="row row--between"><span class="small strong">Вопрос {{ loop.index }}</span><span class="row" style="gap:0.1rem">{{ list_controls() }}</span></div>
+              <input class="input" name="faq[items][{{ loop.index0 }}][question]" value="{{ item.question }}" maxlength="160" data-site-required="нужен вопрос." data-site-label="Вопрос {{ loop.index }}" placeholder="Вопрос">
+              <textarea class="textarea" rows="3" maxlength="800" name="faq[items][{{ loop.index0 }}][answer]" data-site-required="нужен ответ." data-site-label="Вопрос {{ loop.index }} — ответ" placeholder="Ответ">{{ item.answer }}</textarea>
+            </div>
+            {% endfor %}
+          </div>
+          <template id="tpl-faq"><div class="subcard stack stack--sm" data-list-item><div class="row row--between"><span class="small strong">Новый вопрос</span><span class="row" style="gap:0.1rem">{{ list_controls() }}</span></div><input class="input" name="faq[items][__INDEX__][question]" maxlength="160" data-site-required="нужен вопрос." placeholder="Вопрос"><textarea class="textarea" rows="3" maxlength="800" name="faq[items][__INDEX__][answer]" data-site-required="нужен ответ." placeholder="Ответ"></textarea></div></template>
+          <button type="button" class="btn btn--ghost btn--sm" style="align-self:flex-start" data-list-add="#list-faq" data-list-template="#tpl-faq"{% if content.faq['items']|default([])|length >= 16 %} disabled{% endif %}>{{ icon('plus', 'icon') }} Добавить вопрос</button>
+        </section>
+
+        {# contacts #}
+        <section class="card" data-tab-panel="contacts" data-section-label="Контакты" hidden>
+          <h2 class="card-title card-title--sm">Контакты</h2>
+          <label class="field"><span class="field-label">Telegram-канал</span><input class="input" name="contacts[telegram]" maxlength="200" value="{{ content.contacts.telegram|default('') }}" placeholder="https://t.me/…" data-site-url data-site-label="Telegram-канал"></label>
+          <label class="field"><span class="field-label">ВКонтакте</span><input class="input" name="contacts[vk]" maxlength="200" value="{{ content.contacts.vk|default('') }}" placeholder="https://vk.com/…" data-site-url data-site-label="ВКонтакте"></label>
+          <label class="field"><span class="field-label">Почта</span><input class="input" type="email" inputmode="email" name="contacts[email]" maxlength="120" value="{{ content.contacts.email|default('') }}" data-site-email data-site-label="Почта"></label>
+        </section>
+      </div>
+    </div>
+
+    <div class="fixed-savebar" style="margin-top:1.25rem">
+      <div class="row" style="flex:1;min-width:0">
+        <p class="small muted" data-site-status role="status" aria-live="polite">Всё сохранено.</p>
+      </div>
+      <button type="submit" class="btn btn--primary btn--inline" data-site-save disabled>Сохранить</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

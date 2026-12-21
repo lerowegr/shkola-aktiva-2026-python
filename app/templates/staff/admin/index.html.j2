@@ -1,0 +1,31 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Админка" %}
+{% set current_path = current_path|default('/staff/admin') %}
+{% from "staff/_ui.html.j2" import icon %}
+{% block page_id %}staff-admin{% endblock %}
+{% block content %}
+{% set items = nav|admin_sections %}
+<div class="page page--mid">
+  <div class="page-head">
+    <h1 class="font-display">Админка</h1>
+    <p class="page-lead">Настройка отбора, люди и права, тексты сайта, рассылки и журнал.</p>
+  </div>
+  {% if items %}
+  <ul class="admin-grid">
+    {% for item in items %}
+    <li>
+      <a class="admin-tile" href="{{ item.to }}">
+        <span class="stack stack--sm" style="flex:1;gap:0.15rem">
+          <span class="strong">{{ item.label }}</span>
+          <span class="muted small">{{ item.about }}</span>
+        </span>
+        {{ icon('chevron-right', 'icon') }}
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted small">Разделов админки вам не выдано.</p>
+  {% endif %}
+</div>
+{% endblock %}

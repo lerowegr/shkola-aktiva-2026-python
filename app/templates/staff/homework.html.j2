@@ -1,0 +1,31 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Оценка ДЗ" %}
+{% set current_path = current_path|default('/staff/homework') %}
+{% block page_id %}staff-homework{% endblock %}
+{% block content %}
+{% set nav_data = nav|default({}) %}
+{% set can = nav_data.can|default({}) %}
+{% set current_scope = scope|default('all' if not can.review else 'mine') %}
+<div class="page">
+  <div class="page-head-row">
+    <div class="page-head">
+      <h1 class="font-display">Оценка ДЗ</h1>
+      <p class="page-lead">Домашние задания. Работа приходит тому же мастеру, что проверял анкету. Пересданная версия заменяет прежнюю — обе видны в карточке.</p>
+    </div>
+    {% if can.review and can.viewAll %}
+    <div class="tablist" role="tablist" aria-label="Чьи работы">
+      <a role="tab" class="tab" aria-selected="{{ 'true' if current_scope == 'mine' else 'false' }}" href="?scope=mine{% if faculty %}&faculty={{ faculty|urlencode }}{% endif %}">Мои работы</a>
+      <a role="tab" class="tab" aria-selected="{{ 'true' if current_scope == 'all' else 'false' }}" href="?scope=all{% if faculty %}&faculty={{ faculty|urlencode }}{% endif %}">Все работы</a>
+    </div>
+    {% endif %}
+  </div>
+
+  {% set scope = current_scope %}
+  {% set scope_param = current_scope %}
+  {% set stage = 'HOMEWORK' %}
+  {% set query = q|default('') %}
+  {% set faculty = faculty|default('') %}
+  {% set filter = filter|default('all') %}
+  {% include "staff/_application_list.html.j2" %}
+</div>
+{% endblock %}

@@ -1,0 +1,752 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Дашборды" %}
+{% set current_path = current_path|default('/staff/dashboards') %}
+{% from "staff/_ui.html.j2" import icon, avatar, faculty_filter %}
+{% from "staff/_charts.html.j2" import stat, bar_list, columns_total_chart, grouped_chart, line_chart, histogram_chart, diverging_bars, data_table %}
+{% block page_id %}staff-dashboards{% endblock %}
+{% block content %}
+{% set d = data|default({}) %}
+{% set funnel = d.funnel|default([]) %}
+{% set daily = d.daily|default([]) %}
+{% set stages_data = d.stages|default({'APPLICATION': {}, 'HOMEWORK': {}, 'INTERVIEW': {}}) %}
+{% set breakdowns = d.breakdowns|default([]) %}
+{% set channels = d.channels|default(none) %}
+{% set games = d.games|default({'players': 0, 'plays': 0}) %}
+{% set assessment = d.assessment|default({'days': [], 'options': [], 'conversion': []}) %}
+{% set interviews = d.interviews|default({'days': [], 'options': []}) %}
+{% set today = d.today|default({'places': [], 'upcoming': [], 'assessment': {}, 'reschedules': 0, 'waiting': 0}) %}
+{% set seats = d.seats|default({'rows': [], 'notBooked': 0, 'eligibleNotBooked': 0}) %}
+{% set backlog = d.backlog|default({'open': 0, 'buckets': [], 'rows': []}) %}
+{% set agreement = d.agreement|default({'APPLICATION': [], 'HOMEWORK': [], 'INTERVIEW': []}) %}
+{% set speed = d.speed|default({'stages': [], 'bookingLeadHours': none, 'bookingSamples': 0}) %}
+{% set gaps = d.gaps|default([]) %}
+{% set final = d.final|default({'count': 0, 'mean': none, 'maxTotal': 0, 'histogram': [], 'stageMeans': [], 'accepted': 0, 'rejected': 0}) %}
+{% set faculties = d.faculties|default([]) %}
+{% set waiting = d.waiting|default({'assessment': {'count': 0, 'rows': []}, 'interview': {'count': 0, 'rows': []}, 'byFaculty': []}) %}
+{% set deliveries = d.deliveries|default({'days': [], 'categories': []}) %}
+{% set activity = d.activity|default({'games': {}, 'quiz': {}, 'daily': {}, 'byStage': []}) %}
+{% set milestones = d.milestones|default({'days': [], 'buildings': [], 'faculties': []}) %}
+{% set masters = d.masters|default([]) %}
+{% set master_days = d.masterDays|default([]) %}
+{% set selected_faculty = faculty|default(query_faculty|default('')) %}
+{% set selected_course = course|default('') %}
+{% set selected_source = source|default('') %}
+{% set selected_day = day|default('') %}
+{% set selected_building = building|default('') %}
+{% set selected_master = master|default('') %}
+{% set period_from = from|default('') %}
+{% set period_to = to|default('') %}
+{% set assessment_day = assessment_day|default(query_assessment_day|default('')) %}
+{% set interview_day = interview_day|default(query_interview_day|default('')) %}
+{% set quality_stage = quality_stage|default(query_quality_stage|default('INTERVIEW')) %}
+{% if quality_stage not in ['APPLICATION', 'HOMEWORK', 'INTERVIEW'] %}{% set quality_stage = 'INTERVIEW' %}{% endif %}
+{% set review_stage = review_stage|default(query_review_stage|default('APPLICATION')) %}
+{% if review_stage not in ['APPLICATION', 'HOMEWORK', 'INTERVIEW'] %}{% set review_stage = 'APPLICATION' %}{% endif %}
+{% set cumulative = cumulative|default(false) %}
+{% set updated_at = updated_at|default(none) %}
+{% set part_labels = {'APPLICATION': 'Анкета', 'HOMEWORK': 'ДЗ', 'ASSESSMENT': 'ЦО', 'INTERVIEW': 'Собеседование'} %}
+{% set stage_names = {'APPLICATION': 'Анкета', 'HOMEWORK': 'Домашнее задание', 'INTERVIEW': 'Собеседование'} %}
+{% set colors = {'submitted': '#1c63ff', 'assessment': '#ff8511', 'interviews': '#2ce718', 'accepted': '#be2aff'} %}
+{% set faculty_colors = {'МЭО': '#1c63ff', 'СНиМК': '#2ce718', 'ВШУ': '#be2aff', 'НАБ': '#ff8511', 'ИТиАБД': '#ffcc00', 'ФЭБ': '#f60301', 'ЮФ': '#00b8d9', 'ФФ': '#ff5ca8', 'Не указан': '#9aa3b5'} %}
+{% set funnel_step = namespace(reg=0, started=0, submitted=0, homework=0, assessment=0, booked=0, accepted=0) %}
+{% for step in funnel %}
+  {% if step.key == 'registered' %}{% set funnel_step.reg = step.count %}
+  {% elif step.key == 'started' %}{% set funnel_step.started = step.count %}
+  {% elif step.key == 'submitted' %}{% set funnel_step.submitted = step.count %}
+  {% elif step.key == 'homework' %}{% set funnel_step.homework = step.count %}
+  {% elif step.key == 'assessment' %}{% set funnel_step.assessment = step.count %}
+  {% elif step.key == 'booked' %}{% set funnel_step.booked = step.count %}
+  {% elif step.key == 'accepted' %}{% set funnel_step.accepted = step.count %}{% endif %}
+{% endfor %}
+{% set app_stage = stages_data['APPLICATION']|default({'max': 0, 'reviewers': [], 'histogram': [], 'overall': none}) %}
+{% set ns_app = namespace(done=0, assigned=0) %}
+{% for row in app_stage.reviewers|default([]) %}{% set ns_app.done = ns_app.done + row.done %}{% set ns_app.assigned = ns_app.assigned + row.assigned %}{% endfor %}
+{% set week_registered = namespace(n=0) %}{% for point in daily[-7:] %}{% set week_registered.n = week_registered.n + point.registered %}{% endfor %}
+{% set today_places = today.places|default([]) %}
+{% set today_slots = namespace(slots=0, booked=0) %}{% for row in today_places %}{% set today_slots.slots = today_slots.slots + row.slots %}{% set today_slots.booked = today_slots.booked + row.booked %}{% endfor %}
+{% set seat_rows = seats.rows|default([]) %}
+{% set seat_day_labels = [] %}
+{% for row in seat_rows %}{% if row.day not in seat_day_labels %}{% set _ = seat_day_labels.append(row.day) %}{% endif %}{% endfor %}
+{% set seat_day_labels = seat_day_labels|sort %}
+{% set seat_booked = [] %}{% set seat_free = [] %}
+{% for day_key in seat_day_labels %}
+  {% set ns_seat = namespace(booked=0, free=0) %}
+  {% for row in seat_rows %}
+    {% if row.day == day_key and (not selected_building or row.location == selected_building) %}
+      {% set ns_seat.booked = ns_seat.booked + row.booked %}
+      {% set ns_seat.free = ns_seat.free + [0, row.slots - row.booked]|max %}
+    {% endif %}
+  {% endfor %}
+  {% set _ = seat_booked.append(ns_seat.booked) %}{% set _ = seat_free.append(ns_seat.free) %}
+{% endfor %}
+{% set seat_series = [
+  {'name': 'Записано', 'color': '#1c63ff', 'values': seat_booked},
+  {'name': 'Свободно', 'color': '#c9c9c2', 'values': seat_free}
+] %}
+{% set milestone_series = [] %}
+{% for key, label in [('submitted', 'Отправили анкету'), ('assessment', 'Пришли на ЦО'), ('interviews', 'Собеседования'), ('accepted', 'Приняты')] %}
+  {% set vals = [] %}
+  {% if cumulative %}
+    {% set ns_cum = namespace(sum=0) %}
+    {% for row in milestones.days|default([]) %}{% set ns_cum.sum = ns_cum.sum + row[key] %}{% set _ = vals.append(ns_cum.sum) %}{% endfor %}
+  {% else %}
+    {% for row in milestones.days|default([]) %}{% set _ = vals.append(row[key]) %}{% endfor %}
+  {% endif %}
+  {% set _ = milestone_series.append({'name': label, 'color': colors[key], 'values': vals}) %}
+{% endfor %}
+{% set milestone_labels = [] %}{% set milestone_table = [] %}
+{% for row in milestones.days|default([]) %}
+  {% set _ = milestone_labels.append(row.day|short_day) %}
+  {% set _ = milestone_table.append({'day': row.day|short_day, 'submitted': row.submitted, 'assessment': row.assessment, 'interviews': row.interviews, 'accepted': row.accepted}) %}
+{% endfor %}
+{% set rainbow_series = [] %}
+{% for row in milestones.faculties|default([]) %}
+  {% set fac_label = row.faculty or 'Не указан' %}
+  {% set _ = rainbow_series.append({'name': fac_label, 'color': faculty_colors.get(fac_label, '#9aa3b5'), 'values': [row.submitted, row.assessment, row.interviews, row.accepted]}) %}
+{% endfor %}
+{% set building_rows = milestones.buildings|default([]) %}
+{% set building_series = [
+  {'name': 'Явка на ЦО', 'color': '#ff8511', 'values': building_rows|map(attribute='assessment')|list},
+  {'name': 'Собеседования', 'color': '#2ce718', 'values': building_rows|map(attribute='interviews')|list}
+] %}
+{% set not_booked_labels = [] %}{% set nb_assessment = [] %}{% set nb_interview = [] %}
+{% for row in waiting.byFaculty|default([]) %}
+  {% set _ = not_booked_labels.append(row.faculty or 'Не указан') %}
+  {% set _ = nb_assessment.append(row.assessment) %}{% set _ = nb_interview.append(row.interview) %}
+{% endfor %}
+{% set not_booked_series = [
+  {'name': 'Не ответили на ЦО', 'color': '#ff8511', 'values': nb_assessment},
+  {'name': 'Не записались на собес', 'color': '#1c63ff', 'values': nb_interview}
+] %}
+{% set ns_mdays = namespace(slots=[], booked=[]) %}
+{% for row in master_days %}{% set _ = ns_mdays.slots.append(row.slots) %}{% set _ = ns_mdays.booked.append(row.booked) %}{% endfor %}
+{% set master_series = [
+  {'name': 'Слотов', 'color': '#1c63ff', 'values': ns_mdays.slots},
+  {'name': 'Записей', 'color': '#2ce718', 'values': ns_mdays.booked}
+] %}
+{% set master_day_labels = [] %}{% for row in master_days %}{% set _ = master_day_labels.append(row.day|short_day) %}{% endfor %}
+{% set master_name = namespace(name='') %}
+{% for item in masters %}{% if item.id == selected_master %}{% set master_name.name = item.name %}{% endif %}{% endfor %}
+{% set seat_labels_short = [] %}{% for day_key in seat_day_labels %}{% set _ = seat_labels_short.append(day_key|short_day) %}{% endfor %}
+
+<div class="page" data-autorefresh="30">
+  <div class="page-head-row">
+    <div class="page-head">
+      <h1 class="font-display">Дашборды</h1>
+      <p class="page-lead">Как идёт набор в этом сезоне. Обновлено в {{ (updated_at|msk_time) if updated_at else '—' }}, само — каждые 30 секунд.</p>
+    </div>
+    <a class="btn btn--ghost btn--sm" href="{{ current_path }}">{{ icon('refresh', 'icon') }} Обновить</a>
+  </div>
+
+  <nav aria-label="Разделы дашборда" class="dash-nav">
+    {% for anchor, label in [('now','Сейчас'),('flow','Прохождение'),('faculties','Факультеты'),('masters','Мастера'),('seats','Места'),('backlog','Переписка'),('funnel','Воронка'),('waiting','Не записались'),('quality','Оценки'),('final','Итоги'),('cuts','Разрезы'),('channels','Каналы')] %}
+    <a href="#{{ anchor }}">{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  <div class="filter-bar">
+    {{ faculty_filter(selected_faculty) }}
+    <label class="field"><span class="sr-only">Курс</span>
+      <select class="select select--sm" data-query-param="course" aria-label="Курс">
+        <option value="">Все курсы</option>
+        {% for value in COURSES %}<option value="{{ value }}"{% if selected_course == value %} selected{% endif %}>{{ value }} курс</option>{% endfor %}
+      </select>
+    </label>
+    {% if d.sourceOptions|default([]) %}
+    <label class="field"><span class="sr-only">Откуда узнали</span>
+      <select class="select select--sm" data-query-param="source" aria-label="Откуда узнали">
+        <option value="">Все источники</option>
+        {% for option in d.sourceOptions %}<option value="{{ option }}"{% if selected_source == option %} selected{% endif %}>{{ option }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endif %}
+    {% if masters %}
+    <label class="field"><span class="sr-only">Мастер отбора</span>
+      <select class="select select--sm" data-query-param="master" aria-label="Мастер отбора">
+        <option value="">Все мастера</option>
+        {% for item in masters %}<option value="{{ item.id }}"{% if selected_master == item.id %} selected{% endif %}>{{ item.name }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endif %}
+    {% set building_options = [] %}
+    {% for row in building_rows %}{% if row.building not in building_options %}{% set _ = building_options.append(row.building) %}{% endif %}{% endfor %}
+    {% for row in seat_rows %}{% if row.location not in building_options %}{% set _ = building_options.append(row.location) %}{% endif %}{% endfor %}
+    <label class="field"><span class="sr-only">Корпус</span>
+      <select class="select select--sm" data-query-param="building" aria-label="Корпус">
+        <option value="">Все корпуса</option>
+        {% for name in building_options|sort %}<option value="{{ name }}"{% if selected_building == name %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field"><span class="sr-only">Период с</span><input class="input input--sm" type="date" value="{{ period_from }}" data-query-param="from" aria-label="Период с"></label>
+    <label class="field"><span class="sr-only">Период по</span><input class="input input--sm" type="date" value="{{ period_to }}" data-query-param="to" aria-label="Период по"></label>
+  </div>
+
+  {% if error is defined and error %}<p class="text-danger small" role="alert">Не удалось загрузить статистику. Попробуйте обновить страницу.</p>{% endif %}
+
+  <div class="grid-4">
+    {{ stat('Вошли на сайт', funnel_step.reg|format_count, ('+' ~ week_registered.n|format_count ~ ' за 7 дней') if week_registered.n else 'за 7 дней — никого', week_registered.n > 0) }}
+    {{ stat('Отправили анкету', funnel_step.submitted|format_count, 'из ' ~ funnel_step.started|format_count ~ ' начавших') }}
+    {{ stat('Проверено анкет', ns_app.done|percent_of(ns_app.assigned), ns_app.done|format_count ~ ' из ' ~ ns_app.assigned|format_count ~ ' оценок') }}
+    {{ stat('Прошли отбор', funnel_step.accepted|format_count, 'итоги опубликованы' if funnel_step.accepted else 'итогов ещё нет') }}
+  </div>
+
+  {# ── 1. Сейчас ── #}
+  <section id="now" class="stack" style="scroll-margin-top:5rem">
+    <div class="row row--between">
+      <h2 class="font-display" style="font-size:1.5rem">Сейчас</h2>
+      <label class="field"><span class="sr-only">День</span>
+        <select class="select select--sm" data-query-param="day" aria-label="День">
+          <option value="">Сегодня</option>
+          {% if tomorrow %}<option value="{{ tomorrow }}"{% if selected_day == tomorrow %} selected{% endif %}>Завтра</option>{% endif %}
+          {% if day_after %}<option value="{{ day_after }}"{% if selected_day == day_after %} selected{% endif %}>Послезавтра</option>{% endif %}
+        </select>
+      </label>
+    </div>
+    <div class="grid-4">
+      {{ stat('Собеседования в этот день', today_slots.booked|format_count ~ ' из ' ~ today_slots.slots|format_count, (today_slots.slots - today_slots.booked)|format_count ~ ' свободно') }}
+      {{ stat('ЦО: пришли', today.assessment.attended|default(0)|format_count, 'не явились: ' ~ today.assessment.missed|default(0)|format_count ~ ' · день не прошёл: ' ~ today.assessment.pending|default(0)|format_count) }}
+      {{ stat('Отмены записей за день', today.reschedules|default(0)|format_count, 'переносы и отказы') }}
+      {{ stat('Ждут ответа дольше 6 часов', today.waiting|default(0)|format_count, 'загляните в переписку' if today.waiting else 'всё отвечено', not today.waiting) }}
+    </div>
+    <div class="split split--even">
+      <section class="dash-card">
+        <header class="dash-card-head"><h2 class="dash-card-title">Слоты по корпусам</h2><p class="dash-card-hint">Записано кандидатов из активных записей этого дня.</p></header>
+        {% set today_place_rows = [] %}
+        {% for row in today_places %}{% set _ = today_place_rows.append({'location': row.location, 'slots': row.slots, 'booked': row.booked, 'free': [0, row.slots - row.booked]|max}) %}{% endfor %}
+        {{ data_table([
+          {'key': 'location', 'label': 'Корпус'},
+          {'key': 'slots', 'label': 'Слотов', 'align': 'right'},
+          {'key': 'booked', 'label': 'Записано', 'align': 'right'},
+          {'key': 'free', 'label': 'Свободно', 'align': 'right'}
+        ], today_place_rows, 'На этот день слотов нет.') }}
+      </section>
+      <section class="dash-card">
+        <header class="dash-card-head"><h2 class="dash-card-title">Встречи дня</h2><p class="dash-card-hint">Первые двенадцать по времени.</p></header>
+        {% set upcoming_rows = [] %}
+        {% for row in today.upcoming|default([]) %}
+          {% set _ = upcoming_rows.append({'time': row.time, 'candidate': row.candidate, 'place': (row.location ~ ', ' ~ row.room) if row.room else row.location, 'status': 'началась' if row.started else 'скоро'}) %}
+        {% endfor %}
+        {{ data_table([
+          {'key': 'time', 'label': 'Время'},
+          {'key': 'candidate', 'label': 'Кандидат'},
+          {'key': 'place', 'label': 'Место'},
+          {'key': 'status', 'label': 'Статус'}
+        ], upcoming_rows, 'Записей на этот день нет.') }}
+      </section>
+    </div>
+  </section>
+
+  {# ── 1б. Прохождение ── #}
+  <section id="flow" class="stack" style="scroll-margin-top:5rem">
+    <div class="row row--between">
+      <h2 class="font-display" style="font-size:1.5rem">Кто когда проходил</h2>
+      <label class="check"><input type="checkbox" class="check-input"{% if cumulative %} checked{% endif %} data-query-param="cumulative"><span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span><span class="check-label">Накопительно</span></label>
+    </div>
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">Этапы отбора по дням</h2><p class="dash-card-hint">По московским дням, за выбранный период. Фильтры факультета, курса и корпуса применяются.</p></header>
+      {% if milestone_labels %}
+        {{ columns_total_chart('dash-flow', milestone_labels, milestone_series, 'Отправка анкеты, явка на ЦО, собеседования и принятия по дням') }}
+      {% else %}
+        <p class="muted small">За выбранный период событий нет.</p>
+      {% endif %}
+      {{ data_table([
+        {'key': 'day', 'label': 'День'},
+        {'key': 'submitted', 'label': 'Анкеты', 'align': 'right'},
+        {'key': 'assessment', 'label': 'ЦО', 'align': 'right'},
+        {'key': 'interviews', 'label': 'Собеседования', 'align': 'right'},
+        {'key': 'accepted', 'label': 'Приняты', 'align': 'right'}
+      ], milestone_table, 'Событий пока нет.') }}
+      <a class="link" href="/api/staff/dashboards/export?report=flow&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">Скачать CSV</a>
+    </section>
+  </section>
+
+  {# ── 1в. Факультеты ── #}
+  <section id="faculties" class="stack" style="scroll-margin-top:5rem">
+    <h2 class="font-display" style="font-size:1.5rem">Факультеты</h2>
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">Все факультеты по этапам</h2><p class="dash-card-hint">Сколько человек каждого факультета дошло до каждого события. Цвет факультета — свой на всех графиках.</p></header>
+      {{ grouped_chart('dash-faculties', ['Анкета', 'ЦО', 'Собеседование', 'Приняты'], rainbow_series, 'Отправка анкеты, явка на ЦО, собеседования и принятия по факультетам') }}
+      <a class="link" href="/api/staff/dashboards/export?report=faculties&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">Скачать CSV</a>
+    </section>
+    <div class="split split--even">
+      <section class="dash-card">
+        <header class="dash-card-head"><h2 class="dash-card-title">По корпусам</h2><p class="dash-card-hint">Явка на ЦО и собеседования по корпусам.</p></header>
+        {% if building_rows %}
+          {{ grouped_chart('dash-buildings', building_rows|map(attribute='building')|list, building_series, 'ЦО и собеседования по корпусам') }}
+        {% else %}<p class="muted small">Данных по корпусам пока нет.</p>{% endif %}
+      </section>
+      <section class="dash-card">
+        <header class="dash-card-head"><h2 class="dash-card-title">Не записавшиеся по факультетам</h2><p class="dash-card-hint">Кто отправил анкету, но застрял: не ответил на ЦО или не записался на собеседование.</p></header>
+        {% if not_booked_labels %}
+          {{ grouped_chart('dash-not-booked', not_booked_labels, not_booked_series, 'Не записавшиеся по факультетам') }}
+        {% else %}<p class="muted small">Все дошли до следующего шага.</p>{% endif %}
+      </section>
+    </div>
+  </section>
+
+  {# ── 1г. Мастера ── #}
+  <section id="masters" class="stack" style="scroll-margin-top:5rem">
+    <div class="row row--between">
+      <h2 class="font-display" style="font-size:1.5rem">Мастера</h2>
+      {% if master_name.name %}<p class="muted small">Выбран: <strong>{{ master_name.name }}</strong></p>{% endif %}
+    </div>
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">Собеседования мастера по дням</h2><p class="dash-card-hint">Слоты мастера и записи на них. Мастер выбирается фильтром сверху.</p></header>
+      {% if selected_master and master_day_labels %}
+        {{ grouped_chart('dash-master-days', master_day_labels, master_series, 'Слоты и записи мастера по дням', true) }}
+      {% else %}
+        <p class="muted small">Выберите мастера фильтром «Мастер отбора» — здесь появятся его слоты и записи по дням.</p>
+      {% endif %}
+    </section>
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">Строже или мягче среднего</h2><p class="dash-card-hint">Средний балл мастера против среднего по всем, кто ставил баллы за этот же критерий.</p></header>
+      <div class="tablist" role="tablist" data-tabs aria-label="Этап для сравнения">
+        {% for key, label in [('APPLICATION','Анкета'),('HOMEWORK','Домашнее задание'),('INTERVIEW','Собеседование')] %}
+        <button type="button" class="tab" role="tab" data-tab="agree-{{ key }}" aria-selected="{{ 'true' if quality_stage == key else 'false' }}">{{ label }}</button>
+        {% endfor %}
+      </div>
+      {% for key, label in [('APPLICATION','Анкета'),('HOMEWORK','Домашнее задание'),('INTERVIEW','Собеседование')] %}
+      {% set agree_rows = [] %}
+      {% for criterion in agreement[key]|default([]) %}
+        {% for reviewer in criterion.reviewers|default([]) %}
+          {% set overall = criterion.overall if criterion.overall is not none else reviewer.mean %}
+          {% set dev = ((reviewer.mean - overall) * 10)|round(0) / 10 %}
+          {% set _ = agree_rows.append({'label': criterion.title ~ ' · ' ~ reviewer.name, 'value': dev, 'dev_abs': dev if dev >= 0 else -dev}) %}
+        {% endfor %}
+      {% endfor %}
+      {% set sorted_agree = (agree_rows|sort(attribute='dev_abs', reverse=true))[:12] %}
+      <div data-tab-panel="agree-{{ key }}"{% if quality_stage != key %} hidden{% endif %}>
+        {% if sorted_agree %}{{ diverging_bars(sorted_agree, 'Отклонение среднего балла мастера по критериям этапа.') }}
+        {% else %}<p class="muted small">Баллов за этот этап ещё нет.</p>{% endif %}
+      </div>
+      {% endfor %}
+    </section>
+  </section>
+
+  {# ── 2. Свободные места ── #}
+  <section id="seats" class="stack" style="scroll-margin-top:5rem">
+    <div class="row row--between">
+      <h2 class="font-display" style="font-size:1.5rem">Свободные места на собеседования</h2>
+      <a class="link" href="/api/staff/dashboards/export?report=seats&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">Скачать CSV</a>
+    </div>
+    {% if seat_labels_short %}
+      {{ columns_total_chart('dash-seats', seat_labels_short, seat_series, 'Записано и свободно по дням собеседований') }}
+    {% endif %}
+    {% set seat_table = [] %}
+    {% for row in seat_rows %}
+      {% if not selected_building or row.location == selected_building %}
+        {% set _ = seat_table.append({'day': row.day|short_day, 'place': row.location, 'slots': row.slots, 'booked': row.booked, 'free': [0, row.slots - row.booked]|max}) %}
+      {% endif %}
+    {% endfor %}
+    {{ data_table([
+      {'key': 'day', 'label': 'День'},
+      {'key': 'place', 'label': 'Корпус'},
+      {'key': 'slots', 'label': 'Слотов', 'align': 'right'},
+      {'key': 'booked', 'label': 'Записано', 'align': 'right'},
+      {'key': 'free', 'label': 'Свободно', 'align': 'right'}
+    ], seat_table, 'Слотов пока нет.') }}
+    <p class="muted small">Отправили анкету, но не записались: <strong>{{ seats.notBooked|format_count }}</strong>, из них уже можно записываться (были на ЦО): <strong>{{ seats.eligibleNotBooked|format_count }}</strong>.</p>
+  </section>
+
+  {# ── 3. Переписка ── #}
+  <section id="backlog" class="stack" style="scroll-margin-top:5rem">
+    <div class="row row--between">
+      <h2 class="font-display" style="font-size:1.5rem">Долги по переписке</h2>
+      <a class="link" href="/api/staff/dashboards/export?report=backlog&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">Скачать CSV</a>
+    </div>
+    <p class="muted small">Открытых переписок, где последнее слово за кандидатом: <strong>{{ backlog.open|format_count }}</strong>.</p>
+    <div class="split" style="grid-template-columns:minmax(0,2fr) minmax(0,3fr)">
+      {% set backlog_bucket_rows = [] %}
+      {% for bucket in backlog.buckets|default([]) %}{% set _ = backlog_bucket_rows.append({'label': bucket.label, 'value': bucket.count}) %}{% endfor %}
+      {{ bar_list(backlog_bucket_rows, 'Переписок нет.') }}
+      {% set backlog_rows = [] %}
+      {% for row in backlog.rows|default([]) %}
+        {% set _ = backlog_rows.append({'name': row.name, 'faculty': row.faculty or 'Не указан', 'waiting': row.waitingHours ~ ' ч', 'lastByStaff': row.lastByStaff or 'ответа не было'}) %}
+      {% endfor %}
+      {{ data_table([
+        {'key': 'name', 'label': 'Кандидат'},
+        {'key': 'faculty', 'label': 'Факультет'},
+        {'key': 'waiting', 'label': 'Ждёт', 'align': 'right'},
+        {'key': 'lastByStaff', 'label': 'Последний отвечал'}
+      ], backlog_rows, 'Все переписки отвечены.', caption='До ста самых давних.') }}
+    </div>
+  </section>
+
+  {# ── 4. Воронка ── #}
+  <section id="funnel" class="split split--even" style="scroll-margin-top:5rem">
+    {% set slice_parts = [] %}
+    {% if selected_faculty %}{% set _ = slice_parts.append('факультет не указан' if selected_faculty == 'none' else selected_faculty) %}{% endif %}
+    {% if selected_course %}{% set _ = slice_parts.append(selected_course ~ ' курс') %}{% endif %}
+    {% if selected_source %}{% set _ = slice_parts.append('«' ~ selected_source ~ '»') %}{% endif %}
+    {% set funnel_rows = [] %}
+    {% set first_count = funnel[0].count if funnel else 0 %}
+    {% set prev_count = namespace(value=none, label='', first=true) %}
+    {% for step in funnel %}
+      {% set row = {'label': step.label, 'value': step.count} %}
+      {% if not loop.first %}
+        {% set _ = row.update({'share': step.count|percent_of(first_count), 'hint': (step.count|percent_of(prev_count.value) ~ ' от шага «' ~ prev_count.label ~ '»') if prev_count.value else none}) %}
+      {% endif %}
+      {% set _ = funnel_rows.append(row) %}
+      {% set prev_count.value = step.count %}{% set prev_count.label = step.label %}
+    {% endfor %}
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">Воронка отбора</h2><p class="dash-card-hint">{{ ('Срез: ' ~ slice_parts|join(' · ') ~ '. Доля — от вошедших в срезе.') if slice_parts else 'Сколько людей дошло до каждого шага; доля — от вошедших на сайт.' }}</p></header>
+      {{ bar_list(funnel_rows, 'Данных пока нет.') }}
+      <a class="link" href="/api/staff/dashboards/export?report=funnel&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">Скачать CSV</a>
+    </section>
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">Заявки по дням</h2><p class="dash-card-hint">За последние 30 дней, по московскому времени. Фильтры на воронку не влияют.</p></header>
+      {% set daily_labels = [] %}{% set daily_reg = [] %}{% set daily_sub = [] %}
+      {% for point in daily %}{% set _ = daily_labels.append(point.day|short_day) %}{% set _ = daily_reg.append(point.registered) %}{% set _ = daily_sub.append(point.submitted) %}{% endfor %}
+      {% if daily_labels %}
+      {{ line_chart('dash-daily', daily_labels, [
+        {'name': 'Новые входы', 'color': 'var(--color-brand-blue)', 'values': daily_reg},
+        {'name': 'Отправленные анкеты', 'color': 'var(--color-brand-orange)', 'values': daily_sub}
+      ], 'Новые входы и отправленные анкеты по дням за 30 дней') }}
+      {% else %}<p class="muted small">Данных пока нет.</p>{% endif %}
+    </section>
+  </section>
+
+  {# ── 5. Не записавшиеся ── #}
+  <section id="waiting" class="stack" style="scroll-margin-top:5rem">
+    <h2 class="font-display" style="font-size:1.5rem">Не записавшиеся</h2>
+    <div class="split split--even">
+      <section class="dash-card">
+        <header class="dash-card-head"><h2 class="dash-card-title">Не ответили на приглашение на ЦО</h2><p class="dash-card-hint">Совпадает с сегментом рассылки «Отправили анкету, но не ответили на ЦО».</p></header>
+        <p class="stat-value">{{ waiting.assessment.count|format_count }}</p>
+        {% if waiting.assessment.count %}
+          <p class="muted small">{{ waiting.assessment.rows[:8]|map(attribute='name')|join(', ') }}{% if waiting.assessment.rows|length > 8 %} и ещё {{ waiting.assessment.rows|length - 8 }}{% endif %}</p>
+          <a class="link" href="/staff/admin/broadcast?segment=no_assessment">{{ icon('external', 'icon icon-sm') }} Напомнить в рассылке</a>
+        {% endif %}
+      </section>
+      <section class="dash-card">
+        <header class="dash-card-head"><h2 class="dash-card-title">Были на ЦО, но не записались</h2><p class="dash-card-hint">Совпадает с сегментом «Отправили анкету, но не записались на собеседование».</p></header>
+        <p class="stat-value">{{ waiting.interview.count|format_count }}</p>
+        {% if waiting.interview.count %}
+          <p class="muted small">{{ waiting.interview.rows[:8]|map(attribute='name')|join(', ') }}{% if waiting.interview.rows|length > 8 %} и ещё {{ waiting.interview.rows|length - 8 }}{% endif %}</p>
+          {% if waiting.interview.rows and waiting.interview.rows[0].daysLeft is defined and waiting.interview.rows[0].daysLeft is not none %}
+          <p class="muted small">До последнего дня собеседований — {{ waiting.interview.rows[0].daysLeft }} {{ waiting.interview.rows[0].daysLeft|plural(['остался день', 'осталось дня', 'осталось дней']) }}.</p>
+          {% endif %}
+          <a class="link" href="/staff/admin/broadcast?segment=not_booked">{{ icon('external', 'icon icon-sm') }} Напомнить в рассылке</a>
+        {% endif %}
+      </section>
+    </div>
+    <a class="link" href="/api/staff/dashboards/export?report=not_booked&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">Скачать CSV</a>
+  </section>
+
+  {# ── 6. Качество оценок ── #}
+  <section id="quality" class="stack" style="scroll-margin-top:5rem">
+    <div class="row row--between">
+      <h2 class="font-display" style="font-size:1.5rem">Качество оценок</h2>
+      <a class="link" href="/api/staff/dashboards/export?report=agreement&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">CSV: согласованность</a>
+    </div>
+    <div class="grid-4">
+      {% for stage_speed in speed.stages|default([]) %}
+      {{ stat('Оценка: ' ~ stage_names.get(stage_speed.stage, stage_speed.stage), ('—' if stage_speed.medianMinutes is none else ((stage_speed.medianMinutes * 10)|round(0)/10) ~ ' мин'), ('у ' ~ stage_speed.samples|format_count ~ ' кандидатов') if stage_speed.samples else 'пока нет оценок') }}
+      {% endfor %}
+      {{ stat('От записи до собеседования', ('—' if speed.bookingLeadHours is none else ((speed.bookingLeadHours * 10)|round(0)/10) ~ ' ч'), ('у ' ~ speed.bookingSamples|format_count ~ ' записей') if speed.bookingSamples else 'пока нет записей') }}
+    </div>
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">Согласованность мастеров по критериям</h2><p class="dash-card-hint">Средний балл мастера против среднего по всем, кто ставил баллы за этот же критерий. Первые строки — самое большое отклонение.</p></header>
+      <div class="tablist" role="tablist" data-tabs aria-label="Этап для согласованности">
+        {% for key, label in [('APPLICATION','Анкета'),('HOMEWORK','Домашнее задание'),('INTERVIEW','Собеседование')] %}
+        <button type="button" class="tab" role="tab" data-tab="quality-{{ key }}" aria-selected="{{ 'true' if quality_stage == key else 'false' }}">{{ label }}</button>
+        {% endfor %}
+      </div>
+      {% for key, label in [('APPLICATION','Анкета'),('HOMEWORK','Домашнее задание'),('INTERVIEW','Собеседование')] %}
+      {% set rows_q = [] %}
+      {% set bars_q = [] %}
+      {% for criterion in agreement[key]|default([]) %}
+        {% for reviewer in criterion.reviewers|default([]) %}
+          {% set overall = criterion.overall if criterion.overall is not none else reviewer.mean %}
+          {% set dev = ((reviewer.mean - overall) * 10)|round(0) / 10 %}
+          {% set _ = rows_q.append({'criterion': criterion.title, 'overall': '—' if criterion.overall is none else ((criterion.overall * 10)|round(0)/10), 'name': reviewer.name, 'mean': ((reviewer.mean * 10)|round(0)/10), 'dev': ('+' ~ dev) if dev > 0 else dev, 'dev_abs': dev if dev >= 0 else -dev, 'n': reviewer.n}) %}
+          {% set _ = bars_q.append({'label': criterion.title ~ ' · ' ~ reviewer.name, 'value': dev, 'dev_abs': dev if dev >= 0 else -dev}) %}
+        {% endfor %}
+      {% endfor %}
+      {% set sorted_rows_q = rows_q|sort(attribute='dev_abs', reverse=true) %}
+      {% set sorted_bars_q = (bars_q|sort(attribute='dev_abs', reverse=true))[:12] %}
+      <div data-tab-panel="quality-{{ key }}"{% if quality_stage != key %} hidden{% endif %}>
+        {% if sorted_bars_q %}{{ diverging_bars(sorted_bars_q, 'Отклонение по критериям этапа.') }}{% endif %}
+        {{ data_table([
+          {'key': 'criterion', 'label': 'Критерий'},
+          {'key': 'overall', 'label': 'Общий средний', 'align': 'right'},
+          {'key': 'name', 'label': 'Мастер'},
+          {'key': 'mean', 'label': 'Его средний', 'align': 'right'},
+          {'key': 'dev', 'label': 'Отклонение', 'align': 'right'},
+          {'key': 'n', 'label': 'Оценок', 'align': 'right'}
+        ], sorted_rows_q, 'Баллов за этот этап ещё нет.') }}
+      </div>
+      {% endfor %}
+    </section>
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">Расхождения анкеты и собеседования</h2><p class="dash-card-hint">Доля баллов этапа от максимума. Большой разрыв — повод перепроверить перед публикацией итогов, а не переделывать балл.</p></header>
+      {% set gap_rows = [] %}
+      {% for row in gaps %}
+        {% set _ = gap_rows.append({'name': row.name, 'faculty': row.faculty or 'Не указан', 'application': '—' if row.application is none else row.application ~ '%', 'homework': '—' if row.homework is none else row.homework ~ '%', 'assessment': '—' if row.assessment is none else row.assessment ~ '%', 'interview': '—' if row.interview is none else row.interview ~ '%', 'gap': ('+' ~ row.gap) if row.gap > 0 else row.gap}) %}
+      {% endfor %}
+      {{ data_table([
+        {'key': 'name', 'label': 'Кандидат'},
+        {'key': 'faculty', 'label': 'Факультет'},
+        {'key': 'application', 'label': 'Анкета', 'align': 'right'},
+        {'key': 'homework', 'label': 'ДЗ', 'align': 'right'},
+        {'key': 'assessment', 'label': 'ЦО', 'align': 'right'},
+        {'key': 'interview', 'label': 'Собес', 'align': 'right'},
+        {'key': 'gap', 'label': 'Разрыв', 'align': 'right'}
+      ], gap_rows, 'Нужны оценки и анкеты, и собеседования.') }}
+      <a class="link" href="/api/staff/dashboards/export?report=gaps&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">CSV: разрывы и скорость</a>
+    </section>
+  </section>
+
+  {# ── 7. Итоги ── #}
+  <section id="final" class="stack" style="scroll-margin-top:5rem">
+    <div class="row row--between">
+      <h2 class="font-display" style="font-size:1.5rem">Итоги</h2>
+      <a class="link" href="/api/staff/dashboards/export?report=final&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">CSV: баллы</a>
+    </div>
+    <div class="split" style="grid-template-columns:minmax(0,2fr) minmax(0,3fr)">
+      <div class="stack stack--sm">
+        <h3 class="small strong">Распределение итоговых баллов</h3>
+        {% if not final.count %}<p class="muted small">Итог посчитается, когда появятся оценки этапов.</p>
+        {% else %}{{ histogram_chart('dash-final-hist', final.histogram, final.mean, 'Итог — сумма средних баллов этапов') }}{% endif %}
+      </div>
+      <div class="stack stack--sm">
+        <h3 class="small strong">Средний балл по этапам</h3>
+        {% set stage_mean_labels = [] %}{% set stage_mean_values = [] %}{% set final_part_rows = [] %}
+        {% for part in final.stageMeans|default([]) %}
+          {% set _ = stage_mean_labels.append(part_labels.get(part.stage, part.stage)) %}
+          {% set _ = stage_mean_values.append(part.mean or 0) %}
+          {% set _ = final_part_rows.append({'stage': part_labels.get(part.stage, part.stage), 'mean': '—' if part.mean is none else ((part.mean * 10)|round(0)/10), 'max': part.max}) %}
+        {% endfor %}
+        {{ grouped_chart('dash-stage-means', stage_mean_labels, [{'name': 'Средний балл', 'color': '#1c63ff', 'values': stage_mean_values}], 'Средний балл этапа', true) }}
+        {{ data_table([{'key': 'stage', 'label': 'Этап'}, {'key': 'mean', 'label': 'Средний', 'align': 'right'}, {'key': 'max', 'label': 'Максимум', 'align': 'right'}], final_part_rows) }}
+        <p class="muted small">Прошли: <strong>{{ final.accepted|format_count }}</strong> · не прошли: <strong>{{ final.rejected|format_count }}</strong></p>
+      </div>
+    </div>
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">Итоги по факультетам</h2><p class="dash-card-hint">Сколько от каждого факультета прошло, не прошло и ещё ждёт итогов.</p></header>
+      {% set outcome_labels = [] %}{% set out_accepted = [] %}{% set out_rejected = [] %}{% set out_pending = [] %}
+      {% set faculty_rows = [] %}
+      {% for row in faculties %}
+        {% set fac_name = row.faculty or 'Не указан' %}
+        {% set _ = outcome_labels.append(fac_name) %}
+        {% set _ = out_accepted.append(row.accepted) %}{% set _ = out_rejected.append(row.rejected) %}{% set _ = out_pending.append(row.pending) %}
+        {% set _ = faculty_rows.append({'faculty': fac_name, 'submitted': row.submitted, 'accepted': row.accepted, 'rejected': row.rejected, 'pending': row.pending, 'mean': '—' if row.meanFinal is none else ((row.meanFinal * 10)|round(0)/10)}) %}
+      {% endfor %}
+      {% if outcome_labels %}
+      {{ columns_total_chart('dash-outcomes', outcome_labels, [
+        {'name': 'Прошли', 'color': '#2ce718', 'values': out_accepted},
+        {'name': 'Не прошли', 'color': '#f60301', 'values': out_rejected},
+        {'name': 'Ждут итогов', 'color': '#c9c9c2', 'values': out_pending}
+      ], 'Прошли, не прошли и ждут итогов по факультетам') }}
+      {% endif %}
+      {{ data_table([
+        {'key': 'faculty', 'label': 'Факультет'},
+        {'key': 'submitted', 'label': 'Отправили', 'align': 'right'},
+        {'key': 'accepted', 'label': 'Прошли', 'align': 'right'},
+        {'key': 'rejected', 'label': 'Не прошли', 'align': 'right'},
+        {'key': 'pending', 'label': 'Ждут', 'align': 'right'},
+        {'key': 'mean', 'label': 'Средний итог', 'align': 'right'}
+      ], faculty_rows, 'Пока нет отправленных анкет.') }}
+      <a class="link" href="/api/staff/dashboards/export?report=faculty&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">CSV: по факультетам</a>
+    </section>
+  </section>
+
+  {# ── ЦО и собеседования ── #}
+  <section class="dash-card" id="assessment">
+    <header class="dash-card-head"><h2 class="dash-card-title">ЦО и собеседования</h2><p class="dash-card-hint">Фильтры ниже относятся только к этому блоку. Неявка не ограничивает оценку анкеты и ДЗ.</p></header>
+    <div class="filter-bar">
+      <label class="field"><span class="sr-only">День ЦО</span>
+        <select class="select select--sm" data-query-param="assessment_day" aria-label="День ЦО">
+          <option value="">Все дни ЦО</option>
+          {% for option in assessment.options|default([]) %}<option value="{{ option.day }}"{% if assessment_day == option.day %} selected{% endif %}>{{ option.day|short_day }}{% if option.reserve %} · резерв{% endif %}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="field"><span class="sr-only">День собеседования</span>
+        <select class="select select--sm" data-query-param="interview_day" aria-label="День собеседования">
+          <option value="">Все дни собеседований</option>
+          {% for option in interviews.options|default([]) %}<option value="{{ option.day }}"{% if interview_day == option.day %} selected{% endif %}>{{ option.day|short_day }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <p class="muted small">«Нет отметки явки» — подтвердили участие, день прошёл, явка не отмечена. Отказавшиеся, неответившие и очередь резерва сюда не входят.</p>
+    <div class="split split--even">
+      <div class="stack stack--sm">
+        <h3 class="small strong">Явка на ЦО по дням</h3>
+        {% if assessment.days %}
+          {% set a_labels = [] %}{% set a_attended = [] %}{% set a_missed = [] %}{% set a_pending = [] %}
+          {% for point in assessment.days %}{% set _ = a_labels.append(point.day|short_day) %}{% set _ = a_attended.append(point.attended) %}{% set _ = a_missed.append(point.missed) %}{% set _ = a_pending.append(point.pending) %}{% endfor %}
+          {{ columns_total_chart('dash-assessment', a_labels, [
+            {'name': 'Пришли', 'color': '#1c63ff', 'values': a_attended},
+            {'name': 'Нет отметки явки', 'color': '#ff8511', 'values': a_missed},
+            {'name': 'День ещё не завершён', 'color': '#e6e6e1', 'values': a_pending}
+          ], 'Явка на ЦО по московским дням') }}
+        {% else %}<p class="muted small">Сборы ЦО пока не созданы.</p>{% endif %}
+      </div>
+      <div class="stack stack--sm">
+        <h3 class="small strong">Путь пришедших на ЦО</h3>
+        <p class="muted small">От пришедших — к записи, полной оценке собеседования и опубликованному принятию. При выборе дня собеседования учитывается запись на этот день.</p>
+        {% set conversion_rows = [] %}
+        {% for step in assessment.conversion|default([]) %}{% set _ = conversion_rows.append({'label': step.label, 'value': step.count}) %}{% endfor %}
+        {{ bar_list(conversion_rows, 'Данных пока нет.') }}
+      </div>
+    </div>
+    <h3 class="small strong">Собеседования по дням</h3>
+    <p class="muted small">Показаны активные записи. Полная оценка означает, что хотя бы один мастер заполнил все критерии; это не отметка явки.</p>
+    {% if interviews.days %}
+    <div class="table-wrap" role="region" aria-label="Собеседования по дням" tabindex="0">
+      <table>
+        <thead><tr><th scope="col">День</th><th scope="col" class="num">Слотов</th><th scope="col" class="num">Записались</th><th scope="col" class="num">Оценены</th></tr></thead>
+        <tbody>
+          {% for point in interviews.days %}
+          <tr><th scope="row">{{ point.day|short_day }}</th><td class="num">{{ point.slots }}</td><td class="num">{{ point.booked }}</td><td class="num">{{ point.scored }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<p class="muted small">Слоты собеседований пока не созданы.</p>{% endif %}
+  </section>
+
+  {# ── Проверка ── #}
+  <section class="dash-card">
+    <header class="dash-card-head"><h2 class="dash-card-title">Проверка</h2><p class="dash-card-hint">Сколько проверил каждый мастер и как его средний итог отличается от общего.</p></header>
+    <div class="tablist" role="tablist" data-tabs aria-label="Этап проверки">
+      {% for key, label in [('APPLICATION','Анкета'),('HOMEWORK','Домашнее задание'),('INTERVIEW','Собеседование')] %}
+      {% set st = stages_data[key]|default({'reviewers': []}) %}
+      {% set ns_p = namespace(done=0, assigned=0) %}{% for row in st.reviewers|default([]) %}{% set ns_p.done = ns_p.done + row.done %}{% set ns_p.assigned = ns_p.assigned + row.assigned %}{% endfor %}
+      <button type="button" class="tab" role="tab" data-tab="review-{{ key }}" aria-selected="{{ 'true' if review_stage == key else 'false' }}">{{ label }} <span class="tab-count">{{ ns_p.done }}/{{ ns_p.assigned }}</span></button>
+      {% endfor %}
+    </div>
+    {% for key, label in [('APPLICATION','Анкета'),('HOMEWORK','Домашнее задание'),('INTERVIEW','Собеседование')] %}
+    {% set st = stages_data[key]|default({'reviewers': [], 'histogram': [], 'overall': none, 'max': 0}) %}
+    <div data-tab-panel="review-{{ key }}"{% if review_stage != key %} hidden{% endif %}>
+      {% if not st.reviewers %}
+      <p class="muted small">На этом этапе работы ещё не назначены.</p>
+      {% else %}
+      {% set spread = namespace(value=0.5) %}
+      {% for row in st.reviewers %}{% if row.average is not none and st.overall is not none %}{% set diff = row.average - st.overall %}{% set ad = diff if diff >= 0 else -diff %}{% if ad > spread.value %}{% set spread.value = ad %}{% endif %}{% endif %}{% endfor %}
+      <div class="split" style="grid-template-columns:minmax(0,3fr) minmax(0,2fr)">
+        <div class="stack stack--sm">
+          {% for row in st.reviewers %}
+          {% set delta = none %}
+          {% if row.average is not none and st.overall is not none %}{% set d0 = row.average - st.overall %}{% set delta = ((d0 * 10)|round(0)) / 10 %}{% endif %}
+          <div class="reviewer-row">
+            <p class="row small strong min-w-0">{{ avatar(row.id, row.name|initials_of, row.avatar|default(none)) }}<span class="truncate">{{ row.name }}</span></p>
+            <div class="row" style="gap:0.5rem">
+              <div class="progress-track"><div class="progress-fill" style="width: {{ ((row.done / row.assigned * 100) if row.assigned else 0)|round(0) }}%"></div></div>
+              <span class="small nowrap">{{ row.done }}<span class="muted"> из {{ row.assigned }}</span></span>
+            </div>
+            <div class="row" style="gap:0.5rem" title="{{ 'Средний итог ' ~ (row.average|format_score) ~ ' из ' ~ st.max if row.average is not none else 'Пока нет полностью проверенных работ' }}">
+              <div class="diverging-track" style="height:0.7rem;flex:1" aria-hidden="true">
+                <span class="diverging-zero"></span>
+                {% if delta %}<span class="diverging-bar {{ 'is-soft' if delta > 0 else 'is-strict' }}" style="width: {{ ((delta|abs / spread.value * 50)|round(2)) }}%"></span>{% endif %}
+              </div>
+              <span class="small nowrap" style="width:5rem;text-align:right">
+                {% if row.average is not none %}<strong>{{ row.average|format_score }}</strong>{% if delta %} <span class="muted">{{ delta|format_delta }}</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}
+              </span>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        <div class="stack stack--sm">
+          <h3 class="small strong">Итоговые баллы проверенных работ</h3>
+          {% if not st.histogram|select|list %}
+          <p class="muted small">Пока ни одной полностью проверенной работы.</p>
+          {% else %}
+          {{ histogram_chart('dash-review-' ~ key, st.histogram, st.overall, 'Распределение итоговых баллов, этап «' ~ label ~ '»') }}
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </section>
+
+  {# ── Разрезы ── #}
+  <section id="cuts" class="split split--even" style="scroll-margin-top:5rem">
+    {% for cut in breakdowns %}
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">{{ cut.question }}</h2><p class="dash-card-hint">По отправленным анкетам; доля — от {{ funnel_step.submitted|format_count }}.</p></header>
+      {% if not funnel_step.submitted %}<p class="muted small">Пока нет отправленных анкет.</p>
+      {% else %}
+        {% set cut_rows = [] %}
+        {% for row in cut.rows %}{% set _ = cut_rows.append({'label': row.label, 'value': row.count, 'share': row.count|percent_of(funnel_step.submitted)}) %}{% endfor %}
+        {{ bar_list(cut_rows) }}
+      {% endif %}
+    </section>
+    {% endfor %}
+  </section>
+
+  {# ── Каналы и вовлечённость ── #}
+  <section id="channels" class="stack" style="scroll-margin-top:5rem">
+    <div class="row row--between">
+      <h2 class="font-display" style="font-size:1.5rem">Каналы и вовлечённость</h2>
+      <a class="link" href="/api/staff/dashboards/export?report=deliveries&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">CSV: уведомления</a>
+    </div>
+    <div class="split split--even">
+      {% if channels %}
+      <section class="dash-card">
+        <header class="dash-card-head"><h2 class="dash-card-title">Куда доходят новости</h2><p class="dash-card-hint">«Пропущено» — чаще всего уже прочитали на сайте, и дублировать не стали.</p></header>
+        <div class="grid-3">
+          <div class="stack stack--sm"><p class="muted small">Привязали Telegram</p><p class="stat-value">{{ channels.telegram|format_count }}</p><p class="muted small">{{ channels.telegram|percent_of(channels.candidates) }} кандидатов</p></div>
+          <div class="stack stack--sm"><p class="muted small">Включили пуши</p><p class="stat-value">{{ channels.push|format_count }}</p><p class="muted small">{{ channels.push|percent_of(channels.candidates) }} кандидатов</p></div>
+        </div>
+        <div class="table-wrap" role="region" aria-label="Доставки по каналам" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">Доставки</th>{% for row in channels.deliveries %}<th scope="col" class="num">{{ 'Telegram' if row.channel == 'TELEGRAM' else 'Пуши' }}</th>{% endfor %}</tr></thead>
+            <tbody>
+              {% for key, label in [('sent','Ушло'),('skipped','Пропущено'),('failed','Не дошло'),('pending','В очереди')] %}
+              <tr>
+                <th scope="row">{{ label }}</th>
+                {% for row in channels.deliveries %}
+                <td class="num{% if key == 'failed' and row[key] %} text-danger strong{% endif %}">{{ row[key]|format_count }}</td>
+                {% endfor %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endif %}
+      <section class="dash-card">
+        <header class="dash-card-head"><h2 class="dash-card-title">Уведомления по дням</h2><p class="dash-card-hint">За последние 14 дней, по московскому времени.</p></header>
+        {% set del_labels = [] %}{% set del_sent = [] %}{% set del_failed = [] %}
+        {% for row in deliveries.days %}{% set _ = del_labels.append(row.day|short_day) %}{% set _ = del_sent.append(row.sent) %}{% set _ = del_failed.append(row.failed) %}{% endfor %}
+        {% if del_labels %}
+        {{ line_chart('dash-deliveries', del_labels, [
+          {'name': 'Ушло', 'color': 'var(--color-brand-blue)', 'values': del_sent},
+          {'name': 'Не дошло', 'color': 'var(--color-danger)', 'values': del_failed}
+        ], 'Доставки по дням: ушло и не дошло') }}
+        {% endif %}
+        {% set cat_labels = {'SELECTION': 'Отбор', 'MESSAGES': 'Сообщения', 'REVIEW': 'Оценка', 'SYSTEM': 'Важное'} %}
+        {% set delivery_rows = [] %}
+        {% for row in deliveries.categories %}{% set _ = delivery_rows.append({'category': cat_labels.get(row.category, row.category), 'created': row.created, 'sent': row.sent, 'failed': row.failed}) %}{% endfor %}
+        {{ data_table([
+          {'key': 'category', 'label': 'Тема'},
+          {'key': 'created', 'label': 'Создано', 'align': 'right'},
+          {'key': 'sent', 'label': 'Ушло', 'align': 'right'},
+          {'key': 'failed', 'label': 'Не дошло', 'align': 'right'}
+        ], delivery_rows, 'Уведомлений пока не было.') }}
+      </section>
+    </div>
+    <section class="dash-card">
+      <header class="dash-card-head"><h2 class="dash-card-title">Вовлечённость</h2><p class="dash-card-hint">Кто коротает ожидание в играх и тесте. Результаты игр на отбор не влияют и мастерам не видны.</p></header>
+      <div class="grid-4">
+        <div class="stack stack--sm"><p class="muted small">Играли в мини-игры</p><p class="stat-value">{{ games.players|format_count }}</p><p class="muted small">{{ games.plays|format_count }} {{ games.plays|plural(['партия', 'партии', 'партий']) }}</p></div>
+        <div class="stack stack--sm"><p class="muted small">Играли за 7 дней</p><p class="stat-value">{{ activity.games.players7|default(0)|format_count }}</p><p class="muted small">{{ activity.games.plays7|default(0)|format_count }} партий</p></div>
+        <div class="stack stack--sm"><p class="muted small">Прошли «Тест про ША»</p><p class="stat-value">{{ activity.quiz.takers|default(0)|format_count }}</p><p class="muted small">средний: {{ (activity.quiz.meanPercent ~ '%') if activity.quiz.meanPercent is defined and activity.quiz.meanPercent is not none else '—' }}</p></div>
+        <div class="stack stack--sm"><p class="muted small">Решали задание дня</p><p class="stat-value">{{ activity.daily.solvers|default(0)|format_count }}</p><p class="muted small">{{ activity.daily.solvers7|default(0)|format_count }} за 7 дней</p></div>
+      </div>
+      {% set eng_labels = [] %}{% set eng_total = [] %}{% set eng_players = [] %}
+      {% for row in activity.byStage|default([]) %}{% set _ = eng_labels.append(row.label) %}{% set _ = eng_total.append(row.total) %}{% set _ = eng_players.append(row.players) %}{% endfor %}
+      {% if eng_labels %}
+      {{ grouped_chart('dash-engagement', eng_labels, [
+        {'name': 'Человек', 'color': '#1c63ff', 'values': eng_total},
+        {'name': 'Из них играли', 'color': '#be2aff', 'values': eng_players}
+      ], 'Игроки по этапам отбора', true) }}
+      {% endif %}
+      <a class="link" href="/api/staff/dashboards/export?report=engagement&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">CSV: вовлечённость</a>
+    </section>
+  </section>
+</div>
+{% endblock %}

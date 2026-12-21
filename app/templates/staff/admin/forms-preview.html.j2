@@ -1,0 +1,67 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Анкета глазами кандидата" %}
+{% set current_path = current_path|default('/staff/admin/forms-preview') %}
+{% from "staff/_ui.html.j2" import icon %}
+{% block page_id %}staff-admin-forms-preview{% endblock %}
+{% block content %}
+{% set editor = data|default({}) %}
+{% set sections = editor.sections|default([]) %}
+{% set questions = editor.questions|default([]) %}
+{% set profile_fields = [('lastName', 'Фамилия'), ('firstName', 'Имя'), ('studentId', 'Студбилет')] %}
+<div class="page page--narrow">
+  <a class="link" href="/staff/admin/forms">← Анкета и оценка</a>
+  <div class="notice notice--warn">Так анкету видит кандидат. Ответы здесь не сохраняются — можно пробовать что угодно.</div>
+  <form class="stack stack--lg" data-preview-form novalidate>
+    <p class="notice" data-preview-notice role="status" aria-live="polite" hidden></p>
+    <section class="card">
+      <h2 class="card-title card-title--sm">Контактные данные</h2>
+      <div class="form-grid form-grid--2">
+        {% for name, label in profile_fields %}
+        <label class="field">
+          <span class="field-label">{{ label }}</span>
+          <input class="input" name="profile_{{ name }}" data-required="{{ label }}" autocomplete="off">
+        </label>
+        {% endfor %}
+      </div>
+    </section>
+    {% for section in sections %}
+    {% set section_questions = questions|selectattr('section', 'equalto', section.title)|list %}
+    <section class="card">
+      <div class="stack stack--sm">
+        <h2 class="font-display" style="font-size:1.4rem">{{ section.title }}</h2>
+        {% if section.description %}<p class="muted small pre-line">{{ section.description }}</p>{% endif %}
+        {% if section.homework %}<span class="tag" style="align-self:flex-start;background:var(--color-brand-yellow-soft);color:#5c4500">домашнее задание</span>{% endif %}
+      </div>
+      {% for question in section_questions %}
+      {% set fid = 'preview-q-' ~ question.id %}
+      <div class="field">
+        <label class="field-label" for="{{ fid }}">{{ question.label }}{% if question.required %} <span class="text-danger" aria-hidden="true">*</span>{% endif %}</label>
+        {% if question.help %}<p class="muted small pre-line">{{ question.help }}</p>{% endif %}
+        {% if question.type in ['SINGLE_CHOICE', 'MULTI_CHOICE'] %}
+        <div class="stack stack--sm" role="{{ 'group' if question.type == 'MULTI_CHOICE' else 'radiogroup' }}" aria-label="{{ question.label }}">
+          {% for option in question.options %}
+          <label class="check">
+            <input type="{{ 'checkbox' if question.type == 'MULTI_CHOICE' else 'radio' }}" name="{{ fid }}" value="{{ option }}" class="check-input"{% if question.required %} data-required="{{ question.label }}"{% endif %} data-preview-option>
+            <span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span>
+            <span class="check-label">{{ option }}</span>
+          </label>
+          {% endfor %}
+        </div>
+        {% elif question.type == 'LONG_TEXT' %}
+        <textarea id="{{ fid }}" class="textarea" rows="4"{% if question.required %} data-required="{{ question.label }}"{% endif %}{% if question.minLength %} data-min-length="{{ question.minLength }}"{% endif %}>{{ '' }}</textarea>
+        {% else %}
+        <input id="{{ fid }}" class="input" type="{{ 'url' if question.type == 'URL' else 'text' }}"{% if question.required %} data-required="{{ question.label }}"{% endif %}{% if question.type == 'URL' %} data-url="{{ question.label }}"{% endif %}{% if question.maxLength %} maxlength="{{ question.maxLength }}"{% endif %}>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </section>
+    {% else %}
+    <p class="empty-state">Вопросов пока нет — добавьте их в «Анкета и оценка».</p>
+    {% endfor %}
+    <div class="row">
+      <button type="button" class="btn btn--primary btn--inline" data-preview-check>{{ icon('check', 'icon') }} Проверить анкету</button>
+      <span class="muted xs">Ничего не отправляется и не сохраняется.</span>
+    </div>
+  </form>
+</div>
+{% endblock %}

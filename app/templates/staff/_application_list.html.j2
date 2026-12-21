@@ -1,0 +1,88 @@
+{% from "staff/_ui.html.j2" import icon, avatar, status_pill, faculty_filter %}
+{% set list_data = list|default({}) %}
+{% set rows = list_data.rows|default([]) %}
+{% set counts = list_data.counts|default({'all': 0, 'todo': 0, 'done': 0, 'missed': 0}) %}
+{% set filters = [
+  {'key': 'all', 'label': 'Все'},
+  {'key': 'todo', 'label': 'Не проверены'},
+  {'key': 'done', 'label': 'Проверены'},
+  {'key': 'missed', 'label': 'ЦО не пройден'}
+] %}
+<section class="card card--flush" data-application-list data-scope="{{ scope }}" data-stage="{{ stage }}">
+  <div class="app-list-toolbar">
+    <div class="filter-bar">
+      <label class="search-box">
+        <span class="sr-only">Поиск</span>
+        {{ icon('search', 'icon') }}
+        <input type="search" class="input" placeholder="ФИО, студбилет или Telegram" value="{{ query|default('') }}" data-search-debounce="q" aria-label="Поиск по анкетам">
+      </label>
+      {{ faculty_filter(faculty|default(''), list_data.faculties|default(none)) }}
+    </div>
+    <div class="tablist" role="tablist" aria-label="Фильтр по проверке">
+      {% for item in filters %}
+      <a role="tab" class="tab" aria-selected="{{ 'true' if filter == item.key else 'false' }}" href="?filter={{ item.key }}{% if faculty %}&faculty={{ faculty|urlencode }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}{% if scope_param %}&scope={{ scope_param }}{% endif %}">
+        {{ item.label }}
+        <span class="tab-count">{{ counts[item.key]|default(0) }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  <p class="item-meta app-list-hint">Во вкладке «Все» — все анкеты выбранного списка и факультета. Пометка «ЦО не пройден» не ограничивает оценку.</p>
+
+  <div class="app-list-head" aria-hidden="true">
+    <span>Кандидат</span>
+    {% if scope == 'all' %}<span>Проверяющий</span>{% endif %}
+    <span>Баллы</span>
+    <span>Оценка</span>
+    <span></span>
+  </div>
+
+  <ul class="app-list-rows" aria-busy="false">
+    {% for row in rows %}
+    {% set row_link = '/staff/applications/' ~ row.id ~ '?from=' ~ scope ~ ('&stage=' ~ stage if stage != 'APPLICATION' else '') %}
+    <li>
+      <a class="app-row{% if row.mine %} item-mine{% endif %}" href="{{ row_link }}">
+        <span class="item-main">
+          {{ avatar(row.id, row.initials|default(row.name)) }}
+          <span class="min-w-0">
+            <span class="item-title block truncate">{{ row.name }}</span>
+            {% if row.missedAssessment %}<span class="text-danger xs block">ЦО не пройден</span>{% endif %}
+            <span class="item-meta block truncate">{{ [row.faculty, ('@' ~ row.telegramUsername) if row.telegramUsername else None]|select|join(' · ') }}</span>
+          </span>
+        </span>
+        <span class="app-row-mobile-status">{{ status_pill(row.summary.status if row.summary else 'new') }}</span>
+        {% if scope == 'all' %}
+        <span class="app-row-reviewers">
+          {% if row.reviewers %}
+            <span class="muted">Проверяет:</span>
+            <span class="truncate">{{ row.reviewers|map(attribute='name')|join(', ') }}</span>
+            {% if row.mine %}<span class="tag tag--green">вы</span>{% endif %}
+          {% else %}
+            <span class="text-danger">Не распределена</span>
+          {% endif %}
+        </span>
+        {% endif %}
+        <span class="app-row-scores">
+          <span class="small"><b>{{ row.summary.total if row.summary and row.summary.total is not none else '—' }}</b><span class="muted"> / {{ row.summary.max if row.summary else 0 }}</span></span>
+          {% if row.markers %}
+          <span class="row row--wrap" style="gap:0.25rem">
+            {% for marker in row.markers %}<span class="tag">{{ marker }}</span>{% endfor %}
+          </span>
+          {% endif %}
+        </span>
+        <span class="app-row-status">{{ status_pill(row.summary.status if row.summary else 'new') }}</span>
+        {{ icon('chevron-right', 'icon app-row-chevron') }}
+      </a>
+    </li>
+    {% else %}
+    <li class="empty-state" style="border:0;border-radius:0">
+      {% if query %}Никого не нашли. Проверьте написание.
+      {% elif faculty %}С этого факультета здесь никого нет.
+      {% elif filter == 'missed' %}Нет кандидатов с пометкой «ЦО не пройден».
+      {% elif filter == 'todo' %}Всё проверено 🎉
+      {% elif stage == 'HOMEWORK' %}Работ пока нет.
+      {% else %}Анкет пока нет.{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>

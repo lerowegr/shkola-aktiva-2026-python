@@ -1,0 +1,69 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Задания ЦО" %}
+{% set current_path = current_path|default('/staff/admin/assessment-tasks') %}
+{% from "staff/_ui.html.j2" import icon, admin_nav, notice_slot %}
+{% set payload = data|default({}) %}
+{% set tasks = payload.tasks|default([]) %}
+{% block page_id %}staff-admin-tasks{% endblock %}
+{% block scripts %}
+<script type="application/json" id="assessment-tasks-data">{{ tasks|tojson }}</script>
+<script type="module">
+  (function () {
+    const tasks = JSON.parse(document.getElementById("assessment-tasks-data").textContent || "[]");
+    const post = (body) => fetch("/api/admin/assessment-tasks/save", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) }).then((r) => r.json()).catch(() => ({ ok: false }));
+    document.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-task-move]");
+      if (!button || button.dataset.pending === "1") return;
+      const index = Number(button.dataset.taskMove);
+      const dir = Number(button.dataset.taskDir);
+      const a = tasks[index];
+      const b = tasks[index + dir];
+      if (!a || !b) return;
+      button.dataset.pending = "1";
+      const first = await post({ id: a.id, title: a.title, order: b.order === a.order ? a.order + dir : b.order });
+      if (!first.ok) { button.dataset.pending = "0"; window.alert(first.message || "Не получилось"); return; }
+      const second = await post({ id: b.id, title: b.title, order: a.order });
+      if (second.ok) location.reload(); else { button.dataset.pending = "0"; window.alert(second.message || "Не получилось"); }
+    });
+  })();
+</script>
+{% endblock %}
+{% block content %}
+{% macro task_form(task, form_id) %}
+<form class="editor-panel" id="{{ form_id }}" method="post" action="/api/admin/assessment-tasks/save" data-action="/api/admin/assessment-tasks/save" data-success="reload" data-notice-scope hidden>
+  {% if task %}<input type="hidden" name="id" value="{{ task.id }}">{% endif %}
+  <h2 class="card-title card-title--sm">{{ 'Новое задание' if not task else 'Переименовать' }}</h2>
+  <label class="field"><span class="field-label">Название</span><input class="input" name="title" value="{{ task.title if task else '' }}" required maxlength="80"></label>
+  <div data-notice></div>
+  <div class="row"><button type="submit" class="btn btn--primary btn--sm">Сохранить</button><button type="button" class="btn btn--ghost btn--sm" data-reveal-close="#{{ form_id }}">Отмена</button></div>
+</form>
+{% endmacro %}
+<div class="page page--narrow">
+  {{ admin_nav(nav|default(none), current_path) }}
+  <div class="row row--between">
+    <h1 class="card-title">Задания ЦО</h1>
+    <button type="button" class="btn btn--primary btn--sm" data-reveal-target="#task-form-new" aria-expanded="false">{{ icon('plus', 'icon') }} Задание</button>
+  </div>
+  <p class="muted small">На экране подгруппы под каждым заданием эксперты пишут, как кандидат себя проявил. Выключенное задание пропадает с экрана, написанное к нему остаётся в базе.</p>
+  <div data-notice></div>
+  <ul class="stack stack--sm">
+    {% for task in tasks %}
+    <li class="stack stack--sm">
+      <div class="card" style="flex-direction:row;align-items:center;gap:0.5rem;padding:0.75rem">
+        <span class="muted small num" style="width:1.5rem">{{ loop.index }}</span>
+        <span class="small strong min-w-0 truncate" style="flex:1{% if not task.active %};text-decoration:line-through;color:var(--color-ink-soft){% endif %}">{{ task.title }}</span>
+        <button type="button" class="link" style="font-size:0.75rem;color:var(--color-ink-soft)" data-post-url="/api/admin/assessment-tasks/save" data-post-body='{{ {"id": task.id, "title": task.title, "active": not task.active}|tojson }}'>{{ 'Выключить' if task.active else 'Включить' }}</button>
+        <button type="button" class="icon-btn" aria-label="Выше" data-task-move="{{ loop.index0 }}" data-task-dir="-1"{% if loop.first %} disabled{% endif %}>{{ icon('arrow-up', 'icon') }}</button>
+        <button type="button" class="icon-btn" aria-label="Ниже" data-task-move="{{ loop.index0 }}" data-task-dir="1"{% if loop.last %} disabled{% endif %}>{{ icon('arrow-down', 'icon') }}</button>
+        <button type="button" class="icon-btn" aria-label="Переименовать" data-reveal-target="#task-form-{{ task.id }}" aria-expanded="false">{{ icon('pencil', 'icon') }}</button>
+        <button type="button" class="icon-btn is-danger" aria-label="Удалить" data-post-url="/api/admin/assessment-tasks/delete" data-post-body='{{ {"id": task.id}|tojson }}' data-post-confirm="Удалить задание «{{ task.title }}»? Задание с комментариями удалить нельзя — только выключить.">{{ icon('trash', 'icon') }}</button>
+      </div>
+      {{ task_form(task, 'task-form-' ~ task.id) }}
+    </li>
+    {% else %}
+    <li class="muted small">Заданий нет — добавьте первое.</li>
+    {% endfor %}
+  </ul>
+  <div class="card">{{ task_form(none, 'task-form-new') }}</div>
+</div>
+{% endblock %}

@@ -1,0 +1,507 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Анкета" %}
+{% set current_path = current_path|default('/staff') %}
+{% from "staff/_ui.html.j2" import icon, avatar, notice_slot, rich_help %}
+{% from "staff/_review_panel.html.j2" import review_panel %}
+{% block page_id %}staff-application{% endblock %}
+{% block scripts %}
+<script type="module">
+  // Мелкие обработчики этой страницы: ветка переписки, история, управление записью.
+  (function () {
+    document.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-open-thread]");
+      if (!button) return;
+      if (button.dataset.pending === "1") return;
+      button.dataset.pending = "1";
+      const response = await fetch("/api/staff/messages/open", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ applicationId: button.dataset.openThread }),
+      }).then((r) => r.json()).catch(() => ({ ok: false, message: "Нет связи с сайтом. Проверьте интернет." }));
+      button.dataset.pending = "0";
+      if (response.ok && response.threadId) {
+        location.assign(`/staff/messages?thread=${encodeURIComponent(response.threadId)}`);
+      } else {
+        window.dispatchEvent(new CustomEvent("staff:toast", { detail: { message: response.message || "Не получилось открыть переписку.", kind: "error" } }));
+        const notice = document.querySelector("[data-open-thread-notice]");
+        if (notice) { notice.hidden = false; notice.className = "notice notice--error"; notice.textContent = response.message || "Не получилось открыть переписку."; }
+      }
+    });
+    document.querySelectorAll("[data-history-url]").forEach((details) => {
+      details.addEventListener("toggle", async () => {
+        if (!details.open || details.dataset.loaded === "1") return;
+        details.dataset.loaded = "1";
+        const body = details.querySelector("[data-history-body]");
+        const result = await fetch(details.dataset.historyUrl, { credentials: "same-origin", headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null);
+        if (!result) { body.textContent = "Не удалось открыть предыдущие оценки."; return; }
+        body.textContent = "";
+        (result.stages || []).forEach((stage) => {
+          const section = document.createElement("section");
+          section.className = "stack stack--sm";
+          const title = document.createElement("h3");
+          title.className = "font-display";
+          title.textContent = stage.label;
+          section.append(title);
+          if (!(stage.reviews || []).length) {
+            const empty = document.createElement("p");
+            empty.className = "muted small";
+            empty.textContent = "Оценок пока нет.";
+            section.append(empty);
+          }
+          (stage.reviews || []).forEach((review) => {
+            const article = document.createElement("article");
+            article.className = "subcard";
+            const head = document.createElement("p");
+            head.className = "small strong";
+            head.textContent = `${review.reviewer} · ${review.total ?? "—"}/${review.max}${review.percent !== null && review.percent !== undefined ? ` · ${review.percent}%` : " · оценка не завершена"}`;
+            article.append(head);
+            (review.criteria || []).forEach((criterion) => {
+              const row = document.createElement("p");
+              row.className = "small";
+              row.textContent = `${criterion.title}: ${criterion.score ?? "—"}/${criterion.max}`;
+              article.append(row);
+              if (criterion.comment) {
+                const comment = document.createElement("p");
+                comment.className = "muted small pre-line";
+                comment.textContent = criterion.comment;
+                article.append(comment);
+              }
+            });
+            (review.markers || []).forEach((marker) => {
+              const row = document.createElement("p");
+              row.className = "small pre-line";
+              row.textContent = `${marker.title}: ${marker.note}`;
+              article.append(row);
+            });
+            if (review.comment) {
+              const comment = document.createElement("p");
+              comment.className = "small pre-line";
+              comment.style.borderTop = "1px solid var(--color-line)";
+              comment.style.paddingTop = "0.4rem";
+              comment.textContent = `Комментарий: ${review.comment}`;
+              article.append(comment);
+            }
+            section.append(article);
+          });
+          body.append(section);
+        });
+      });
+    });
+    document.querySelectorAll("[data-booking-control]").forEach((root) => {
+      const toggle = root.querySelector("[data-booking-toggle]");
+      const form = root.querySelector("[data-booking-form]");
+      if (!toggle || !form) return;
+      toggle.addEventListener("click", async () => {
+        form.hidden = !form.hidden;
+        toggle.setAttribute("aria-expanded", String(!form.hidden));
+        if (form.hidden || form.dataset.loaded === "1") return;
+        form.dataset.loaded = "1";
+        const select = form.querySelector("select[name=slotId]");
+        const status = form.querySelector("[data-booking-status]");
+        const current = form.dataset.currentSlot || "";
+        status.textContent = "Загружаем расписание…";
+        const result = await fetch("/api/staff/interviews", { credentials: "same-origin", headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null);
+        if (!result) { status.textContent = "Не удалось загрузить расписание."; return; }
+        const appId = form.dataset.applicationId;
+        const slots = result.slots || [];
+        const currentSlot = slots.find((slot) => (slot.bookings || []).some((b) => b.applicationId === appId));
+        status.textContent = currentSlot ? `Текущая запись: ${new Date(currentSlot.startsAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${currentSlot.location}` : "Активной записи нет. Выберите время для кандидата.";
+        select.textContent = "";
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.disabled = true;
+        placeholder.textContent = "Выберите время";
+        placeholder.selected = true;
+        select.append(placeholder);
+        if (currentSlot) {
+          const cancel = document.createElement("option");
+          cancel.value = "__cancel";
+          cancel.textContent = "Отменить запись";
+          select.append(cancel);
+        }
+        const now = Date.now();
+        slots.filter((slot) => new Date(slot.startsAt).getTime() > now && slot.capacity === 1 && (slot.interviewers || []).length === 1 && (!(slot.bookings || []).length || slot.id === currentSlot?.id)).forEach((slot) => {
+          const option = document.createElement("option");
+          option.value = slot.id;
+          const date = new Date(slot.startsAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+          option.textContent = `${date} · ${slot.location} · ${slot.interviewers?.[0]?.name || ""}`;
+          select.append(option);
+        });
+        form.dataset.currentSlot = currentSlot?.id || "";
+      });
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (form.dataset.pending === "1") return;
+        const slotId = form.querySelector("select[name=slotId]").value;
+        if (!slotId) return;
+        form.dataset.pending = "1";
+        const result = await fetch("/api/staff/interviews/booking", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ applicationId: form.dataset.applicationId, slotId: slotId === "__cancel" ? null : slotId, restoreChange: slotId !== "__cancel" && form.querySelector("[name=restoreChange]").checked }),
+        }).then((r) => r.json()).catch(() => ({ ok: false, message: "Нет связи с сайтом. Проверьте интернет." }));
+        form.dataset.pending = "0";
+        const notice = form.querySelector("[data-notice]");
+        notice.hidden = false;
+        notice.className = `notice ${result.ok ? "notice--ok" : "notice--error"}`;
+        notice.textContent = result.message || (result.ok ? "Запись сохранена." : "Не удалось сохранить запись.");
+        if (result.ok) setTimeout(() => location.reload(), 500);
+      });
+    });
+  })();
+</script>
+{% endblock %}
+{% block content %}
+{% set response = data|default({}) %}
+{% set card = response.card|default(card|default({})) %}
+{% set stage = response.stage|default(stage|default('APPLICATION')) %}
+{% set reviews = card.reviews|default([]) %}
+{% set profile = card.profile|default({}) %}
+{% set current_work = (card.submissions|selectattr('current')|list|first) if card.submissions else none %}
+{% set can_edit = response.canEdit|default(false) %}
+{% set can_assign = response.canAssign|default(false) %}
+{% set scope = response.scope|default(from|default('mine')) %}
+{% set can_message = can_message|default(true) %}
+{% set can_review = can_review|default(true) %}
+{% set stage_query = '&stage=' ~ stage if stage != 'APPLICATION' else '' %}
+{% set go_base = '/staff/applications/' %}
+{% set back_to = back.to if back is defined else (('/staff/all') if scope == 'all' else '/staff') %}
+{% set back_label = back.label if back is defined else (('Все анкеты') if scope == 'all' else 'Мои анкеты') %}
+<div class="page">
+  <a href="{{ back_to }}" class="back-link">{{ icon('chevron-left', 'icon') }} {{ back_label }}</a>
+
+  <div class="page-head-row">
+    <div class="row row--start">
+      {{ avatar(card.id|default(id|default('?')), card.initials|default(card.name|default('?')), none) }}
+      <div class="stack stack--sm min-w-0">
+        <h1 class="font-display" style="font-size:1.65rem">{{ card.name|default('Анкета') }}</h1>
+        <p class="muted small">
+          {% if card.telegramUsername %}@{{ card.telegramUsername }} · {% endif %}
+          {% if stage != 'APPLICATION' and current_work %}
+            работа сдана {{ current_work.submittedAt|msk_format('d MMM, HH:mm') }}
+          {% else %}
+            анкета отправлена {{ card.submittedAt|msk_format('d MMM, HH:mm') if card.submittedAt else '—' }}
+          {% endif %}
+        </p>
+      </div>
+    </div>
+    <div class="row">
+      {% if can_message %}
+      <button type="button" class="btn btn--telegram btn--sm" data-open-thread="{{ card.id|default(id) }}" title="{{ 'Сообщение придёт ему от бота ША в Telegram и на сайт' if card.hasTelegram else 'Telegram не привязан — увидит только на сайте' }}">
+        {{ icon('send', 'icon') }} Написать{% if card.hasTelegram %} в Telegram{% endif %}
+      </button>
+      {% endif %}
+      {% set qs = '?from=' ~ scope ~ stage_query %}
+      <button type="button" class="btn btn--ghost btn--sm" data-navigate="{{ go_base ~ response.prev ~ qs if response.prev else '' }}"{% if not response.prev %} disabled{% endif %}>{{ icon('chevron-left', 'icon') }} Предыдущая</button>
+      <button type="button" class="btn btn--ghost btn--sm" data-navigate="{{ go_base ~ response.next ~ qs if response.next else '' }}"{% if not response.next %} disabled{% endif %}>Следующая {{ icon('chevron-right', 'icon') }}</button>
+    </div>
+  </div>
+
+  <p class="notice notice--error" data-open-thread-notice role="status" aria-live="polite" hidden></p>
+
+  {% if card.missedAssessment %}
+  <p class="notice notice--error" role="status">ЦО не пройден. Оценивать анкету и ДЗ можно в обычном порядке. Если кандидат был на ЦО, проверьте отметку явки в сборе.</p>
+  {% endif %}
+
+  {% if stage == 'INTERVIEW' and can_manage_interviews %}
+  <section class="card" data-booking-control>
+    <button type="button" class="link" aria-expanded="false" data-booking-toggle>Управление записью на собеседование</button>
+    <form class="stack stack--sm" data-booking-form data-application-id="{{ card.id|default(id) }}" hidden>
+      <p class="muted small" data-booking-status>Откройте, чтобы загрузить расписание.</p>
+      <label class="field"><span class="field-label">Время собеседования</span>
+        <select class="select" name="slotId" aria-label="Время собеседования"><option value="" disabled selected>Выберите время</option></select>
+      </label>
+      <label class="check"><input type="checkbox" name="restoreChange" class="check-input" data-type="bool"><span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span><span class="check-label">Восстановить право на одну самостоятельную перезапись</span></label>
+      <p class="muted xs">Организатор может изменить запись вне дедлайна. Кандидат получит уведомление, действие сохранится в журнале.</p>
+      {{ notice_slot() }}
+      <button type="submit" class="btn btn--primary btn--inline">Сохранить запись</button>
+    </form>
+  </section>
+  {% endif %}
+
+  <details id="previous-reviews" class="card"{% if history is defined %} open{% endif %}>
+    <summary class="strong" style="cursor:pointer">Оценки и комментарии по этапам</summary>
+    {% if history is defined and history %}
+      <div class="stack" data-history-body>
+        {% for hist_stage in history.stages|default([]) %}
+        <section class="stack stack--sm">
+          <h3 class="font-display">{{ hist_stage.label }}</h3>
+          {% if not hist_stage.reviews %}
+          <p class="muted small">Оценок пока нет.</p>
+          {% endif %}
+          {% for review in hist_stage.reviews %}
+          <article class="subcard">
+            <p class="small strong">{{ review.reviewer }} · {{ review.total if review.total is not none else '—' }}/{{ review.max }}{% if review.percent is not none %} · {{ review.percent }}%{% else %} · <span class="muted">оценка не завершена</span>{% endif %}</p>
+            {% for criterion in review.criteria %}
+            <p class="small">{{ criterion.title }}: <strong>{{ criterion.score if criterion.score is not none else '—' }}/{{ criterion.max }}</strong></p>
+            {% if criterion.comment %}<p class="muted small pre-line">{{ criterion.comment }}</p>{% endif %}
+            {% endfor %}
+            {% for marker in review.markers %}<p class="small pre-line"><strong>{{ marker.title }}:</strong> {{ marker.note }}</p>{% endfor %}
+            {% if review.comment %}<p class="small pre-line" style="border-top:1px solid var(--color-line);padding-top:0.4rem"><strong>Комментарий:</strong> {{ review.comment }}</p>{% endif %}
+          </article>
+          {% endfor %}
+        </section>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="muted small" style="margin-top:0.75rem" data-history-body data-history-url="/api/staff/applications/{{ card.id|default(id) }}/history">Загружаем оценки…</div>
+    {% endif %}
+  </details>
+
+  {% if stage != 'APPLICATION' and card.interview %}
+  <section class="card" style="background:var(--color-ink);color:var(--color-paper);border-color:transparent">
+    <p class="row strong" style="gap:0.4rem">{{ icon('calendar', 'icon') }} {{ card.interview.startsAt|msk_format('d MMMM, HH:mm') }}–{{ card.interview.endsAt|msk_time }}</p>
+    <p class="row small" style="gap:0.4rem;color:rgb(253 253 251 / .8)">{{ icon('map-pin', 'icon') }} {{ card.interview.location }}</p>
+    <p class="xs" style="color:rgb(253 253 251 / .6)">Мастер отбора: {{ card.interview.interviewers|join(', ') }}</p>
+  </section>
+  {% endif %}
+
+  {% set stage_layout = 'flex' if stage != 'APPLICATION' else 'split split--review' %}
+  <div class="{{ stage_layout }}" style="gap:1.25rem;align-items:flex-start">
+    <div class="stack stack--lg min-w-0" style="flex:1">
+      {% if stage != 'APPLICATION' %}
+        {% if card.task %}
+        <section class="card">
+          <h2 class="muted xs strong" style="text-transform:uppercase;letter-spacing:.04em">Задание</h2>
+          <p class="small pre-line">{{ card.task }}</p>
+        </section>
+        {% endif %}
+
+        {% if card.homeworkTasks %}
+        <details class="card"{% if stage == 'HOMEWORK' %} open{% endif %}>
+          <summary class="strong row row--between" style="cursor:pointer">Задания домашнего задания {{ icon('chevron-down', 'icon') }}</summary>
+          <div class="stack">
+            {% for task in card.homeworkTasks %}
+            <div class="stack stack--sm">
+              {% if card.homeworkTasks|length > 1 %}<p class="muted xs strong">{{ task.label }}</p>{% endif %}
+              {{ rich_help(task.help) }}
+            </div>
+            {% endfor %}
+          </div>
+        </details>
+        {% endif %}
+
+        {% if current_work %}
+        <section class="card">
+          <div class="row row--between">
+            <h2 class="strong">{{ 'Домашнее задание' if stage == 'INTERVIEW' else 'Работа' }}</h2>
+            <span class="muted xs row" style="gap:0.25rem">{{ 'через Telegram' if current_work.via == 'TELEGRAM' else 'на сайте' }} · {{ current_work.submittedAt|msk_format('d MMM, HH:mm') }}</span>
+          </div>
+          {% if current_work.file %}
+          <a class="subcard row" href="/api/files/{{ current_work.file.id }}" target="_blank" rel="noopener" style="text-decoration:none">
+            <span class="row" style="width:2.75rem;height:2.75rem;border-radius:0.75rem;background:var(--color-brand-red-soft);justify-content:center">{{ icon('file-text', 'icon text-danger') }}</span>
+            <span class="min-w-0" style="flex:1">
+              <span class="strong small block truncate">{{ current_work.file.filename }}</span>
+              <span class="muted xs">PDF · {{ ((current_work.file.size / 1024 / 1024)|round(1)) ~ ' МБ' if current_work.file.size > 1024 * 1024 else ((current_work.file.size / 1024)|round(0, 'ceil')|int) ~ ' КБ' }}</span>
+            </span>
+            <span class="link">Открыть</span>
+          </a>
+          {% endif %}
+          {% if current_work.text %}
+          <p class="small pre-line break-word">{{ current_work.text }}</p>
+          {% endif %}
+          {% set older_work = card.submissions|rejectattr('current')|list %}
+          {% if older_work %}
+          <details class="small">
+            <summary class="muted" style="cursor:pointer">Прежние версии: {{ older_work|length }}</summary>
+            <ul class="mini-list" style="margin-top:0.4rem">
+              {% for item in older_work %}
+              <li><span>{{ item.submittedAt|msk_format('d MMM, HH:mm') }}</span>{% if item.file %}<a class="link" href="/api/files/{{ item.file.id }}" target="_blank" rel="noopener">{{ item.file.filename }}</a>{% endif %}{% if item.text %}<span class="truncate">«{{ item.text }}»</span>{% endif %}</li>
+              {% endfor %}
+            </ul>
+          </details>
+          {% endif %}
+        </section>
+        {% endif %}
+      {% endif %}
+
+      {% if stage == 'APPLICATION' or card.questions %}
+      <details class="stack"{% if stage == 'APPLICATION' %} open{% endif %}>
+        {% if stage != 'APPLICATION' %}
+        <summary class="muted row" style="cursor:pointer;gap:0.4rem">Анкета кандидата {{ icon('chevron-down', 'icon') }}</summary>
+        {% endif %}
+        <section class="card card--flush">
+          <dl class="profile-grid">
+            <div><dt>Студбилет</dt><dd>{{ profile.studentId or '—' }}</dd></div>
+            <div><dt>Фамилия</dt><dd>{{ profile.lastName or '—' }}</dd></div>
+            <div><dt>Имя</dt><dd>{{ profile.firstName or '—' }}</dd></div>
+            <div><dt>Отчество</dt><dd>{{ profile.middleName or '—' }}</dd></div>
+          </dl>
+          <ol class="answers-list">
+            {% for question in card.questions|default([]) %}
+            {% set answer = question.answer %}
+            {% set answer_text = (answer|join(', ')) if answer is iterable and answer is not string else answer %}
+            <li class="answer-row">
+              <span class="answer-num">{{ loop.index }}</span>
+              <div class="stack stack--sm min-w-0">
+                <p class="muted small">{{ question.label }}</p>
+                {% if answer_text and (answer_text.startswith('http://') or answer_text.startswith('https://')) %}
+                <a class="link break-word" href="{{ answer_text }}" target="_blank" rel="noopener noreferrer">{{ answer_text }}</a>
+                {% else %}
+                <p class="pre-line break-word{% if not answer_text %} muted{% endif %}">{{ answer_text or 'Нет ответа' }}</p>
+                {% endif %}
+              </div>
+            </li>
+            {% endfor %}
+          </ol>
+        </section>
+      </details>
+      {% endif %}
+
+      {% if stage == 'INTERVIEW' and response.guide and response.guide.blocks %}
+      {% set guide = response.guide %}
+      {% set note_map = {} %}
+      {% for row in guide.notes|default([]) %}{% set _ = note_map.update({row.questionId ~ ':' ~ row.authorId: row.note}) %}{% endfor %}
+      {% set guide_cols = [] %}
+      {% for column in guide.columns|default([]) %}
+        {% if column.assigned or column.isMine or note_map.values()|select('string')|list|length >= 0 %}
+          {# Колонки: назначенные, все, кто уже писал, и своя — если можно писать. #}
+          {% set has_note = namespace(v=false) %}
+          {% for row in guide.notes|default([]) %}{% if row.authorId == column.id %}{% set has_note.v = true %}{% endif %}{% endfor %}
+          {% if column.assigned or column.isMine or has_note.v %}
+            {% if not column.isMine or can_review and can_edit or has_note.v %}
+              {% set _ = guide_cols.append(column) %}
+            {% endif %}
+          {% endif %}
+        {% endif %}
+      {% endfor %}
+      {% set can_write_guide = can_review and can_edit %}
+      {% if can_write_guide and user and not guide_cols|selectattr('isMine')|list %}
+        {% set _ = guide_cols.append({'id': user.id, 'name': 'Вы', 'isMine': true, 'assigned': false}) %}
+      {% endif %}
+      <section class="stack" data-poll-guide="{{ card.id|default(id) }}">
+        <div class="stack stack--sm">
+          <h2 class="font-display" style="font-size:1.5rem">Сценарий собеседования</h2>
+          <p class="muted small">
+            {% if guide_cols|length == 2 %}Записи мастеров: {% for c in guide_cols %}{{ c.name }}{% if c.isMine and c.name != 'Вы' %} (вы){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}. Комментарии прежнего мастера сохраняются после переноса.
+            {% elif guide_cols|length > 2 %}Сохранённые записи мастеров: {% for c in guide_cols %}{{ c.name }}{% if c.isMine and c.name != 'Вы' %} (вы){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}. Каждый редактирует только свои комментарии.
+            {% else %}Сценарий заполняет мастер собеседования. Комментарии сохраняются автоматически.{% endif %}
+            Кандидат этого не видит.
+          </p>
+        </div>
+        {% for block in guide.blocks %}
+        <section class="card">
+          <h3 class="font-display" style="font-size:1.3rem">{{ block.block }}</h3>
+          {% for item in block['items'] %}
+          <div class="stack stack--sm">
+            <p class="small strong pre-line">{{ item.text }}</p>
+            {% if not item.intro and guide_cols %}
+            <div class="note-grid{% if guide_cols|length == 2 %} note-grid--2{% elif guide_cols|length >= 3 %} note-grid--3{% endif %}">
+              {% for column in guide_cols %}
+              {% set cell_key = item.id ~ ':' ~ column.id %}
+              <div class="note-cell{% if column.isMine and can_write_guide %} is-mine{% endif %}" data-guide-cell="{{ cell_key }}">
+                <p class="note-meta"><span class="strong">{{ column.name }}{% if column.isMine and column.name != 'Вы' %} (вы){% endif %}</span><span class="typing" data-typing-hidden hidden>пишет…</span></p>
+                {% if column.isMine and can_write_guide %}
+                <textarea rows="2" maxlength="2000" placeholder="Что ответил, как держался…" aria-label="Ваш комментарий: {{ item.text }}" data-note-input data-autosave-url="/api/staff/interviews/note" data-autosave-field="note" data-autosave-body='{{ {"applicationId": card.id|default(id), "questionId": item.id}|tojson }}' data-autosave-key="guide-{{ card.id|default(id) }}-{{ item.id }}" data-autosave-feedback="guide-error-{{ loop.index0 }}-{{ item.id }}">{{ note_map.get(cell_key, '') }}</textarea>
+                <p id="guide-error-{{ loop.index0 }}-{{ item.id }}" class="text-danger xs" data-note-error></p>
+                {% else %}
+                <p class="small pre-line{% if not note_map.get(cell_key) %} muted{% endif %}" data-note-value>{{ note_map.get(cell_key) or 'Пока пусто' }}</p>
+                {% endif %}
+              </div>
+              {% endfor %}
+            </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </section>
+        {% endfor %}
+      </section>
+      {% endif %}
+    </div>
+
+    <div class="stack" style="width:100%;{% if stage != 'APPLICATION' %}max-width:none{% else %}max-width:400px{% endif %};flex-shrink:0">
+      {% if reviews|length > 1 %}
+      {% set review_order = [] %}
+      {% for item in reviews %}
+        {% if item.isMine and not item.released %}{% set _ = review_order.insert(0, loop.index0) %}{% else %}{% set _ = review_order.append(loop.index0) %}{% endif %}
+      {% endfor %}
+      <div class="tablist" role="tablist" aria-label="Оценки" data-tabs>
+        {% for idx in review_order %}
+        {% set item = reviews[idx] %}
+        <button type="button" role="tab" class="tab" data-tab="review-{{ idx }}" aria-selected="{{ 'true' if loop.first else 'false' }}" aria-controls="review-panel-{{ idx }}">{{ 'Моя оценка' if item.isMine else item.reviewer.name }}{% if item.released %} (возвращена){% endif %}</button>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {% if reviews %}
+      {% set selected_order = review_order if reviews|length > 1 else [0] %}
+      {% for idx in selected_order %}
+      {% set item = reviews[idx] %}
+      <div id="review-panel-{{ idx }}" data-tab-panel="review-{{ idx }}"{% if not loop.first %} hidden{% endif %}>
+        {{ review_panel(card, item, can_edit and item.isMine) }}
+      </div>
+      {% endfor %}
+      {% else %}
+      <div class="card"><p class="muted small">Анкета ещё никому не назначена.</p></div>
+      {% endif %}
+
+      {% if can_review %}
+      {% set my_active = reviews|selectattr('isMine')|rejectattr('released')|list|first %}
+      {% set holders = reviews|rejectattr('released')|rejectattr('isMine')|list %}
+      <section class="card" data-notice-scope>
+        <p class="strong small">Проверка</p>
+        {% if holders %}
+        <p class="muted small">На проверке у: {{ holders|map(attribute='reviewer.name')|join(', ') }}</p>
+        {% endif %}
+        {% if my_active %}
+        <form class="stack stack--sm" method="post" action="/api/staff/reviews/transfer" data-action="/api/staff/reviews/transfer" data-success="reload" data-notice>
+          <input type="hidden" name="reviewId" value="{{ my_active.id }}">
+          <label class="field"><span class="sr-only">Передать мастеру</span>
+            <select class="select" name="toUserId" aria-label="Передать мастеру">
+              <option value="" disabled selected>Мастер…</option>
+              {% for person in colleagues|default([]) %}
+              <option value="{{ person.id }}"{% if reviews|selectattr('reviewer.id', 'equalto', person.id)|rejectattr('released')|list %} disabled{% endif %}>{{ person.name }} — {{ person.load }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <button type="submit" class="btn btn--primary">Передать</button>
+        </form>
+        <form class="row row--wrap" method="post" action="/api/staff/reviews/release" data-action="/api/staff/reviews/release" data-success="reload" data-notice>
+          <input type="hidden" name="reviewId" value="{{ my_active.id }}">
+          <input type="hidden" name="keep" value="1" data-type="bool">
+          <button type="submit" class="btn btn--ghost btn--sm">Вернуть с сохранением</button>
+        </form>
+        <form class="row row--wrap" method="post" action="/api/staff/reviews/release" data-action="/api/staff/reviews/release" data-success="reload" data-confirm="Вернуть анкету без сохранения баллов? Баллы будут удалены." data-notice>
+          <input type="hidden" name="reviewId" value="{{ my_active.id }}">
+          <input type="hidden" name="keep" value="0" data-type="bool">
+          <button type="submit" class="btn btn--ghost btn--sm">Вернуть без сохранения</button>
+        </form>
+        {% else %}
+        <form method="post" action="/api/staff/reviews/take" data-action="/api/staff/reviews/take" data-success="reload" data-notice>
+          <input type="hidden" name="applicationId" value="{{ card.id|default(id) }}">
+          <input type="hidden" name="stage" value="{{ stage }}">
+          <button type="submit" class="btn btn--primary">Взять на проверку</button>
+        </form>
+        {% endif %}
+        <div data-notice></div>
+      </section>
+      {% endif %}
+
+      {% if can_assign %}
+      <form class="card" method="post" action="/api/staff/applications/reassign" data-action="/api/staff/applications/reassign" data-success="reload" data-notice-scope>
+        <label for="reassign-{{ card.id|default(id) }}" class="strong small">Передать другому мастеру</label>
+        <input type="hidden" name="applicationId" value="{{ card.id|default(id) }}">
+        <input type="hidden" name="stage" value="{{ stage }}">
+        <div class="row">
+          <label class="field" style="flex:1">
+            <span class="sr-only">Передать другому мастеру</span>
+            <select id="reassign-{{ card.id|default(id) }}" class="select" name="reviewerId" aria-label="Передать другому мастеру">
+              <option value="" disabled selected>Выберите мастера</option>
+              {% for person in reviewers|default([]) %}
+              <option value="{{ person.id }}"{% if reviews|selectattr('reviewer.id', 'equalto', person.id)|list %} disabled{% endif %}>{{ person.name }} — {{ person.load }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </div>
+        <label class="check"><input type="checkbox" name="notify" value="1" class="check-input" data-type="bool" checked><span class="check-box" aria-hidden="true">{{ icon('check', 'icon icon-xs') }}</span><span class="check-label">Уведомить нового мастера</span></label>
+        <p class="muted xs">Передача всегда сохраняется в журнале действий.</p>
+        <div data-notice></div>
+        <button type="submit" class="btn btn--primary">Передать</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

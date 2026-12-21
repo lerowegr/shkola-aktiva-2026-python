@@ -1,0 +1,167 @@
+{% extends "staff/base.html.j2" %}
+{% set page_title = "Центр оценки" %}
+{% set current_path = current_path|default('/staff/assessment') %}
+{% from "staff/_ui.html.j2" import icon, notice_slot, checkbox %}
+{% block page_id %}staff-assessment{% endblock %}
+{% block content %}
+{% set overview = data|default({}) %}
+{% set sessions = overview.sessions|default([]) %}
+{% set manage = overview.manage|default(false) %}
+{% set view_all = overview.viewAll|default(false) %}
+{% set me = overview.me|default('') %}
+{% set year = overview.year|default(2026) %}
+{% set reserve_queue = overview.reserveQueue|default([]) %}
+{% set waiting = namespace(n=0) %}{% for p in reserve_queue %}{% if not p.offered %}{% set waiting.n = waiting.n + 1 %}{% endif %}{% endfor %}
+{% set day_map = {} %}
+{% set day_keys = [] %}
+{% for offset in range(6) %}{% set k = year ~ '-10-' ~ (26 + offset) %}{% if k not in day_keys %}{% set _ = day_keys.append(k) %}{% endif %}{% endfor %}
+{% for slot in sessions %}
+  {% set k = slot.startsAt|msk_day_key %}
+  {% if k not in day_map %}{% set _ = day_map.update({k: {'date': k, 'slots': [], 'reserve': false}}) %}{% endif %}
+  {% set _ = day_map[k].slots.append(slot) %}
+  {% if slot.reserve or k.endswith('10-31') %}{% set _ = day_map[k].update({'reserve': true}) %}{% endif %}
+  {% if k not in day_keys %}{% set _ = day_keys.append(k) %}{% endif %}
+{% endfor %}
+{% set sorted_days = day_keys|sort %}
+{% set ns_days = namespace(items=[]) %}
+{% for k in sorted_days %}
+  {% set day = day_map[k] %}
+  {% if day and day.slots %}
+    {% set fac_map = {} %}
+    {% set fac_keys = [] %}
+    {% for slot in day.slots %}
+      {% set facs = slot.faculties if slot.faculties else ['Все факультеты'] %}
+      {% for fac in facs %}
+        {% if fac not in fac_map %}{% set _ = fac_map.update({fac: []}) %}{% set _ = fac_keys.append(fac) %}{% endif %}
+        {% set _ = fac_map[fac].append(slot) %}
+      {% endfor %}
+      {# Слот с пустым списком факультетов попадает в «Все факультеты». #}
+    {% endfor %}
+    {% set _ = ns_days.items.append({'key': k, 'date': day.date, 'reserve': day.reserve, 'faculties': fac_keys|sort, 'fac_map': fac_map}) %}
+  {% endif %}
+{% endfor %}
+<div class="page">
+  <header class="page-head-row">
+    <div class="page-head">
+      <h1 class="font-display">Центр оценки</h1>
+      {% if manage or view_all %}<a class="link" href="/staff/assessment/non-attendance">ЦО не пройден — список по дням и резерву →</a>{% endif %}
+      <p class="page-lead">День → факультет → время → подгруппы. Приглашаем на день и факультет, кандидаты сами выбирают время. Место занимает только подтверждённая запись.</p>
+      {% if manage %}<p class="muted small">Времён: {{ sessions|length }} · ещё не приглашены: {{ overview.notInvited|default(0) }}{% if overview.noFaculty %} · без факультета: {{ overview.noFaculty }} (пригласите вручную на странице времени){% endif %}</p>{% endif %}
+    </div>
+    {% if manage %}<div><button type="button" class="btn btn--primary btn--inline" data-reveal-target="#session-form-new" aria-expanded="false">{{ icon('plus', 'icon') }} Добавить время</button></div>{% endif %}
+  </header>
+
+  {% if overview.criteria is defined and overview.criteria == 0 %}
+  <p class="notice notice--warn small">У этапа нет критериев — добавьте их в «Админка → Анкета и оценка → Оценка ЦО».</p>
+  {% endif %}
+  {{ notice_slot('assessment') }}
+  <div data-notice></div>
+
+  {% if manage %}
+  <section id="session-form-new" class="card" hidden>
+    <h2 class="card-title">Новое время ЦО</h2>
+    {% set session = none %}
+    {% include "staff/assessment/_session_form.html.j2" %}
+  </section>
+  {% endif %}
+
+  {% if manage or view_all %}
+  <section class="card" aria-labelledby="reserve-queue-title">
+    <h2 id="reserve-queue-title" class="card-title">Очередь резервного дня · {{ reserve_queue|length }}</h2>
+    <p class="muted small">Ждут выбора времени: {{ reserve_queue|length }}. Из них ещё не получили рассылку: {{ waiting.n }}. Рассылка предлагает времена резерва и не занимает места автоматически.</p>
+    {% if manage %}
+    <button type="button" class="btn btn--primary btn--inline" data-post-url="/api/staff/assessment/reserve-invite" data-post-body='{}' data-post-after="reload"{% if not overview.hasReserve or not waiting.n %} disabled{% endif %}>{{ icon('mail', 'icon') }} Пригласить из очереди</button>
+    {% endif %}
+    {% if not overview.hasReserve %}<p class="muted small">Времена резервного дня пока не созданы. Очередь сохранена.</p>{% endif %}
+    {% if reserve_queue %}
+    <details>
+      <summary class="strong small" style="cursor:pointer;padding:0.5rem 0">Показать ожидающих</summary>
+      <ol class="stack stack--sm" style="max-height:20rem;overflow:auto;margin-top:0.5rem">
+        {% for person in reserve_queue %}
+        <li class="subcard small">
+          {{ loop.index }}. {{ person.name }} · {{ person.faculty or 'без факультета' }}
+          <span class="muted xs block">{{ 'Предложение отправлено — выбирает время' if person.offered else 'Ждёт рассылки' }}</span>
+        </li>
+        {% endfor %}
+      </ol>
+    </details>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% for day in ns_days.items %}
+  <section class="schedule-day" aria-label="{{ (day.date ~ 'T12:00:00+03:00')|msk_format('EEEE, d MMMM') }}">
+    <h2 class="font-display schedule-day-title">
+      {{ (day.date ~ 'T12:00:00+03:00')|msk_format('EEEE, d MMMM') }}
+      {% if day.reserve %}<span class="pill pill--warn">Резервный день</span>{% endif %}
+    </h2>
+    {% if not day.faculties %}
+    <p class="muted small">{{ 'Времена пока не созданы. Добавьте время, аудиторию и факультеты.' if manage else 'Нет доступных вам подгрупп в этот день.' }}</p>
+    {% endif %}
+    {% for faculty in day.faculties %}
+    {% set slots = day.fac_map[faculty] %}
+    <section class="stack">
+      <div class="row row--between">
+        <h3 class="font-display" style="font-size:1.3rem">{{ faculty }}</h3>
+        {% if manage %}
+        {% set target = slots|first if slots else none %}
+        <button type="button" class="btn btn--ghost btn--sm" data-post-url="/api/staff/assessment/invite" data-post-body='{{ ({"sessionId": target.id}|tojson if faculty == "Все факультеты" else {"sessionId": target.id, "faculty": faculty}|tojson) if target else "{}" }}'{% if not target %} disabled{% endif %}>{{ icon('mail', 'icon') }} Пригласить на этот день</button>
+        {% endif %}
+      </div>
+      <div class="grid-2">
+        {% for session in slots %}
+        <article class="group-card">
+          <h4 class="font-display" style="font-size:1.3rem">{{ session.startsAt|msk_time }} МСК</h4>
+          <p class="muted small break-word">{{ session.title }}</p>
+          <p class="row small" style="gap:0.4rem;align-items:flex-start">{{ icon('map-pin', 'icon') }}<span>{{ (session.building, session.room)|place_line or 'Место не указано' }}</span></p>
+          <p class="small strong{% if session.occupied >= session.capacity %} text-danger{% endif %}">Записано: {{ session.occupied }} / {{ session.capacity }}{% if session.occupied >= session.capacity %} — все места заняты{% endif %}</p>
+          {% if session.faculties and session.faculties|length > 1 %}<p class="muted xs">Общий слот для {{ session.faculties|join(' и ') }}. Лимит общий, не на каждый факультет отдельно.</p>{% endif %}
+          {% if manage or view_all %}
+          {% set counts = session.counts|default({}) %}
+          <p class="muted xs">Приглашений-опор: {{ counts.invited|default(0) }} · ещё выбирают: {{ counts.silent|default(0) }} · в резерв: {{ counts.reserve|default(0) }} · отказались: {{ counts.cant|default(0) }}</p>
+          {% endif %}
+          {% if session.stale %}<p class="text-danger small">Место или время изменены — кандидаты видят прежние данные. Сообщите об изменении.</p>{% endif %}
+          {% set visible_groups = [] %}
+          {% for group in session.groups|default([]) %}
+            {% if not group.faculty or group.faculty == faculty or faculty == 'Все факультеты' %}{% set _ = visible_groups.append(group) %}{% endif %}
+          {% endfor %}
+          {% if visible_groups %}
+          <ul class="stack stack--sm">
+            {% for group in visible_groups %}
+            <li class="subcard small">
+              <p class="strong">{{ group.title }}{% if group.faculty %} · {{ group.faculty }}{% endif %}</p>
+              <p class="muted xs">{{ group.experts|map(attribute='name')|join(', ') if group.experts else 'Эксперты не назначены' }} · оценено {{ group.done }} / {{ group.members }}</p>
+              {% set can_open = view_all or (me in (group.experts|map(attribute='id')|list)) %}
+              {% if can_open %}<a class="link" href="/staff/assessment/{{ group.id }}">Оценивать {{ icon('chevron-right', 'icon') }}</a>{% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+          {% if manage or view_all %}
+          <div class="stack stack--sm" style="margin-top:auto">
+            <a class="btn btn--primary" href="/staff/assessment/session/{{ session.id }}">Записи, сообщения и подгруппы {{ icon('chevron-right', 'icon') }}</a>
+            {% if manage %}
+            {% if session.stale %}
+            <button type="button" class="btn btn--ghost" data-post-url="/api/staff/assessment/notify-change" data-post-body='{{ {"sessionId": session.id}|tojson }}'>{{ icon('bell', 'icon') }} Сообщить об изменении</button>
+            {% endif %}
+            <button type="button" class="btn btn--ghost" data-post-url="/api/staff/assessment/remind" data-post-body='{{ {"sessionId": session.id}|tojson }}'{% if not session.counts or not session.counts.silent %} disabled{% endif %}>Напомнить выбрать время</button>
+            <div class="row">
+              <button type="button" class="btn btn--ghost btn--sm" data-reveal-target="#edit-session-{{ session.id }}" aria-expanded="false">{{ icon('pencil', 'icon') }} Изменить</button>
+              <button type="button" class="btn btn--ghost btn--sm" data-post-url="/api/staff/assessment/session-delete" data-post-body='{{ {"id": session.id}|tojson }}' data-post-confirm="Удалить время и его приглашения/подгруппы? Начатые оценки сохранятся.">{{ icon('trash', 'icon') }} Удалить</button>
+            </div>
+            <div id="edit-session-{{ session.id }}" hidden>
+              {% set session = session %}
+              {% include "staff/assessment/_session_form.html.j2" %}
+            </div>
+            {% endif %}
+          </div>
+          {% endif %}
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}
