@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.time import utcnow
 from app.db.session import get_session_factory
+from app.domain.notifications.push_sender import create_push_sender
 from app.domain.notifications.telegram_sender import create_telegram_sender
 from app.domain.notifications.worker import Senders, process_deliveries
 
@@ -84,7 +85,7 @@ def main() -> None:
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
 
-    senders = Senders(telegram=create_telegram_sender())
+    senders = Senders(telegram=create_telegram_sender(), push=create_push_sender())
     factory = get_session_factory()
     last_reminders = 0.0
 
