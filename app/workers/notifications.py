@@ -1,0 +1,102 @@
+"""Отдельный процесс разносчика.
+
+Раз в минуту выполняет материализаторы (реестр заданий), каждые пять секунд
+разбирает очередь доставок. Реестр нужен, чтобы доменные тикеты (13, 15, 18)
+регистрировали свои напоминания, не создавая импортных циклов.
+"""
+
+from __future__ import annotations
+
+import logging
+import signal
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.time import utcnow
+from app.db.session import get_session_factory
+from app.domain.notifications.telegram_sender import create_telegram_sender
+from app.domain.notifications.worker import Senders, process_deliveries
+
+logger = logging.getLogger("sha.worker")
+
+INTERVAL_SECONDS = 5
+REMINDERS_EVERY_SECONDS = 60
+
+
+@dataclass(frozen=True)
+class Job:
+    name: str
+    run: Callable[[Session, datetime], int]
+
+
+JOBS: list[Job] = []
+
+
+def register_job(name: str, run: Callable[[Session, datetime], int]) -> None:
+    if any(job.name == name for job in JOBS):
+        return
+    JOBS.append(Job(name, run))
+
+
+def run_jobs(session: Session, now: datetime) -> dict[str, int]:
+    results: dict[str, int] = {}
+    for job in JOBS:
+        try:
+            results[job.name] = job.run(session, now)
+        except Exception:
+            session.rollback()
+            logger.exception("Задание %s упало", job.name)
+    return results
+
+
+def register_default_jobs() -> None:
+    from app.domain.notifications.selection_reminders import materialize_application_deadline
+    from app.domain.notifications.stage_open import materialize_stage_open
+
+    register_job("stage-open", lambda session, now: materialize_stage_open(session, now))
+    register_job("application-deadline", lambda session, now: materialize_application_deadline(session, now))
+
+
+def main() -> None:
+    settings = get_settings()
+    if settings.notification_worker == "off" or settings.app_env == "test":
+        logger.info("Worker отключён настройками.")
+        return
+    register_default_jobs()
+    stopped = False
+
+    def stop(_signum: int, _frame: object) -> None:
+        nonlocal stopped
+        stopped = True
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+
+    senders = Senders(telegram=create_telegram_sender())
+    factory = get_session_factory()
+    last_reminders = 0.0
+
+    while not stopped:
+        with factory() as session:
+            now = utcnow()
+            if time.monotonic() - last_reminders >= REMINDERS_EVERY_SECONDS:
+                last_reminders = time.monotonic()
+                run_jobs(session, now)
+            try:
+                result = process_deliveries(session, senders, now=now)
+                if result.sent or result.failed:
+                    logger.info("Уведомления: отправлено %s, не дошло %s", result.sent, result.failed)
+            except Exception:
+                session.rollback()
+                logger.exception("Разносчик упал")
+        if not stopped:
+            time.sleep(INTERVAL_SECONDS)
+
+
+if __name__ == "__main__":
+    main()
