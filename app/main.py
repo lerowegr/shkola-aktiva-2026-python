@@ -82,6 +82,7 @@ def create_app() -> FastAPI:
             return _h3_error(403, "Запрос пришёл с чужого сайта и отклонён.")
         return await call_next(request)
 
+    from app.api.applications import router as applications_router
     from app.api.auth import router as auth_router
     from app.api.forms import router as forms_router
     from app.api.notifications import router as notifications_router
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
     app.include_router(profile_router)
     app.include_router(forms_router)
     app.include_router(notifications_router)
+    app.include_router(applications_router)
     return app
 
 
