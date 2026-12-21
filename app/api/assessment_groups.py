@@ -1,0 +1,258 @@
+"""Подгруппы ЦО, эксперты, задания, заметки и явка."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.api.actions import ActionPayload, action
+from app.api.deps import require_permission
+from app.core.errors import ForbiddenError
+from app.core.season import require_current_season_id
+from app.core.serialization import json_ready
+from app.db.session import get_db
+from app.domain.assessment.groups import (
+    GroupError,
+    delete_group,
+    delete_task,
+    load_notes,
+    load_tasks,
+    non_attendance,
+    place_member,
+    remove_member,
+    save_group,
+    save_group_note,
+    save_task,
+    save_task_note,
+    set_attended,
+    set_experts,
+)
+from app.domain.users.actor import CurrentUser
+from app.models import AssessmentGroups
+
+router = APIRouter()
+
+
+class GroupBody(BaseModel):
+    id: str | None = None
+    title: str = Field(max_length=200)
+    faculty: str | None = None
+    building: str | None = None
+    room: str | None = None
+    startsAt: str | None = None
+    note: str | None = None
+    sessionId: str | None = None
+
+
+class IdBody(BaseModel):
+    id: str = Field(min_length=1)
+
+
+class ExpertsBody(BaseModel):
+    groupId: str = Field(min_length=1)
+    userIds: list[str] = Field(default_factory=list)
+
+
+class MemberBody(BaseModel):
+    groupId: str = Field(min_length=1)
+    applicationId: str = Field(min_length=1)
+    remove: bool = False
+
+
+class TaskNoteBody(BaseModel):
+    taskId: str = Field(min_length=1)
+    applicationId: str = Field(min_length=1)
+    text: str = Field(max_length=2000)
+
+
+class GroupNoteBody(BaseModel):
+    groupId: str = Field(min_length=1)
+    text: str = Field(max_length=4000)
+
+
+class AttendBody(BaseModel):
+    applicationId: str = Field(min_length=1)
+    attended: bool = True
+
+
+class TaskBody(BaseModel):
+    id: str | None = None
+    title: str = Field(max_length=200)
+    active: bool = True
+
+
+@router.post("/api/staff/assessment/group")
+def group_save(
+    payload: Annotated[ActionPayload[GroupBody], Depends(action(GroupBody))],
+    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> dict[str, object]:
+    try:
+        group_id = save_group(payload.session, require_current_season_id(payload.session), payload.body.model_dump())
+    except GroupError as error:
+        return {"ok": False, "message": error.message}
+    return {"ok": True, "id": group_id, "message": "Подгруппа сохранена."}
+
+
+@router.post("/api/staff/assessment/group-delete")
+def group_delete(
+    payload: Annotated[ActionPayload[IdBody], Depends(action(IdBody))],
+    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> dict[str, object]:
+    try:
+        title = delete_group(payload.session, payload.body.id)
+    except GroupError as error:
+        return {"ok": False, "message": error.message}
+    return {"ok": True, "message": f"Подгруппа «{title}» удалена."}
+
+
+@router.post("/api/staff/assessment/experts")
+def group_experts(
+    payload: Annotated[ActionPayload[ExpertsBody], Depends(action(ExpertsBody))],
+    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> dict[str, object]:
+    try:
+        count = set_experts(payload.session, payload.body.groupId, payload.body.userIds)
+    except GroupError as error:
+        return {"ok": False, "message": error.message}
+    return {"ok": True, "count": count, "message": "Эксперты сохранены."}
+
+
+@router.post("/api/staff/assessment/member")
+def group_member(
+    payload: Annotated[ActionPayload[MemberBody], Depends(action(MemberBody))],
+    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> dict[str, object]:
+    try:
+        if payload.body.remove:
+            remove_member(payload.session, payload.body.groupId, payload.body.applicationId)
+        else:
+            place_member(payload.session, payload.body.groupId, payload.body.applicationId)
+    except GroupError as error:
+        return {"ok": False, "message": error.message}
+    return {"ok": True, "message": "Участник обновлён."}
+
+
+@router.get("/api/staff/assessment/notes")
+def group_notes_get(
+    session: Annotated[Session, Depends(get_db)],
+    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    groupId: Annotated[str, Query()] = "",
+) -> JSONResponse:
+    try:
+        data = load_notes(session, require_current_season_id(session), groupId)
+    except GroupError as error:
+        raise ForbiddenError(error.message) from error
+    return JSONResponse(json_ready(data))
+
+
+@router.post("/api/staff/assessment/task-note")
+def task_note_save(
+    payload: Annotated[ActionPayload[TaskNoteBody], Depends(action(TaskNoteBody))],
+    actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> dict[str, object]:
+    try:
+        save_task_note(
+            payload.session,
+            task_id=payload.body.taskId,
+            application_id=payload.body.applicationId,
+            author_id=actor.id,
+            text=payload.body.text,
+        )
+    except GroupError as error:
+        return {"ok": False, "message": error.message}
+    return {"ok": True, "message": "Заметка сохранена."}
+
+
+@router.post("/api/staff/assessment/group-note")
+def group_note_save(
+    payload: Annotated[ActionPayload[GroupNoteBody], Depends(action(GroupNoteBody))],
+    actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> dict[str, object]:
+    try:
+        save_group_note(payload.session, group_id=payload.body.groupId, author_id=actor.id, text=payload.body.text)
+    except GroupError as error:
+        return {"ok": False, "message": error.message}
+    return {"ok": True, "message": "Заметка сохранена."}
+
+
+@router.post("/api/staff/assessment/attend")
+def assessment_attend(
+    payload: Annotated[ActionPayload[AttendBody], Depends(action(AttendBody))],
+    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> dict[str, object]:
+    try:
+        set_attended(payload.session, payload.body.applicationId, payload.body.attended)
+    except GroupError as error:
+        return {"ok": False, "message": error.message}
+    return {"ok": True, "message": "Явка сохранена."}
+
+
+@router.get("/api/staff/assessment/non-attendance")
+def assessment_non_attendance(
+    session: Annotated[Session, Depends(get_db)],
+    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> JSONResponse:
+    rows = non_attendance(session, require_current_season_id(session))
+    return JSONResponse(json_ready({"rows": rows}))
+
+
+@router.get("/api/admin/assessment-tasks")
+def admin_tasks_get(
+    session: Annotated[Session, Depends(get_db)],
+    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> JSONResponse:
+    return JSONResponse(json_ready({"tasks": load_tasks(session, require_current_season_id(session), all_items=True)}))
+
+
+@router.post("/api/admin/assessment-tasks/save")
+def admin_tasks_save(
+    payload: Annotated[ActionPayload[TaskBody], Depends(action(TaskBody))],
+    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> dict[str, object]:
+    try:
+        task_id = save_task(payload.session, require_current_season_id(payload.session), payload.body.model_dump())
+    except GroupError as error:
+        return {"ok": False, "message": error.message}
+    return {"ok": True, "id": task_id, "message": "Задание сохранено."}
+
+
+@router.post("/api/admin/assessment-tasks/delete")
+def admin_tasks_delete(
+    payload: Annotated[ActionPayload[IdBody], Depends(action(IdBody))],
+    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> dict[str, object]:
+    try:
+        delete_task(payload.session, require_current_season_id(payload.session), payload.body.id)
+    except GroupError as error:
+        return {"ok": False, "message": error.message}
+    return {"ok": True, "message": "Задание удалено."}
+
+
+@router.get("/api/staff/assessment/group/{group_id}")
+def group_card(
+    group_id: str,
+    session: Annotated[Session, Depends(get_db)],
+    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> JSONResponse:
+    group = session.get(AssessmentGroups, group_id)
+    if group is None:
+        return JSONResponse({"statusCode": 404, "statusMessage": "Подгруппа не найдена."}, status_code=404)
+    return JSONResponse(
+        json_ready(
+            {
+                "id": group.id,
+                "title": group.title,
+                "faculty": group.faculty,
+                "building": group.building,
+                "room": group.room,
+                "startsAt": group.startsAt,
+                "note": group.note,
+                "sessionId": group.sessionId,
+                "notes": load_notes(session, group.seasonId, group.id),
+            }
+        )
+    )

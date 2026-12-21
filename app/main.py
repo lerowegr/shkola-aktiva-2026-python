@@ -84,10 +84,13 @@ def create_app() -> FastAPI:
 
     from app.api.applications import router as applications_router
     from app.api.assessment import router as assessment_router
+    from app.api.assessment_groups import router as assessment_groups_router
     from app.api.auth import router as auth_router
+    from app.api.decisions import router as decisions_router
     from app.api.forms import router as forms_router
     from app.api.notifications import router as notifications_router
     from app.api.profile import router as profile_router
+    from app.api.reviews import router as reviews_router
     from app.api.telegram_auth import router as telegram_router
 
     app.include_router(session_router)
@@ -98,6 +101,9 @@ def create_app() -> FastAPI:
     app.include_router(notifications_router)
     app.include_router(applications_router)
     app.include_router(assessment_router)
+    app.include_router(assessment_groups_router)
+    app.include_router(reviews_router)
+    app.include_router(decisions_router)
     return app
 
 
