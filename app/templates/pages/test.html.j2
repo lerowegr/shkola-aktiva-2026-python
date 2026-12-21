@@ -1,0 +1,16 @@
+{% extends "layouts/default.html.j2" %}
+
+{% block page %}
+<main class="mx-auto flex min-h-dvh max-w-xl flex-col gap-5 px-4 py-6">
+  <a href="/tg" class="text-ink-soft hover:text-ink inline-flex min-h-11 items-center gap-1 self-start text-sm">
+    <span aria-hidden="true">←</span> К выбору
+  </a>
+  <h1 class="font-display text-3xl">Тест про ША</h1>
+  <div data-island-root="test">
+    <p class="text-ink-soft" aria-live="polite">Загружаем тест…</p>
+  </div>
+</main>
+<script type="application/json" id="island-props-test" data-island-props="test">{{ test_props | json_script }}</script>
+{% endblock %}
+
+{% block page_scripts %}{{ vite_entry("test") }}{% endblock %}

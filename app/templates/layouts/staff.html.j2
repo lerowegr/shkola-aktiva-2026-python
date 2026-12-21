@@ -1,0 +1,24 @@
+{% extends "base.html.j2" %}
+
+{#
+  Оболочка кабинета организатора (тикеты 28/29): тёмная шапка AppHeader,
+  вкладки по GET /api/staff/nav (замки этапов, бейджи, прокрутка активной
+  вкладки в зону видимости). Страницы расширяют этот шаблон и заполняют
+  блок staff_page.
+#}
+{% block content %}
+<div class="min-h-dvh">
+  <div data-island-root="AppHeader"></div>
+  <div class="bg-ink text-paper">
+    <div data-island-root="StaffNav"></div>
+  </div>
+  <main class="staff-page mx-auto w-full max-w-6xl px-4 py-6 sm:py-8">
+    {% block staff_page %}{% endblock %}
+  </main>
+</div>
+{% endblock %}
+
+{% block page_scripts %}
+{{ vite_entry("shared") }}
+{% block staff_scripts %}{% endblock %}
+{% endblock %}
