@@ -55,6 +55,7 @@ def run_jobs(session: Session, now: datetime) -> dict[str, int]:
 
 
 def register_default_jobs() -> None:
+    from app.domain.interviews import materialize_interview_reminders
     from app.domain.notifications.selection_reminders import materialize_application_deadline
     from app.domain.notifications.stage_open import materialize_stage_open
     from app.domain.participation import materialize_participation_reminders
@@ -62,6 +63,7 @@ def register_default_jobs() -> None:
     register_job("stage-open", lambda session, now: materialize_stage_open(session, now))
     register_job("application-deadline", lambda session, now: materialize_application_deadline(session, now))
     register_job("participation-reminders", lambda session, now: materialize_participation_reminders(session, now))
+    register_job("interview-reminders", lambda session, now: materialize_interview_reminders(session, now))
 
 
 def main() -> None:
