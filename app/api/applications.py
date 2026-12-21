@@ -217,6 +217,12 @@ def application_submit(
         notify_assigned(session, [review.id])
     if homework_review:
         notify_assigned(session, [homework_review.id], "HOMEWORK")
+    try:
+        from app.domain.assessment.sessions import auto_invite
+
+        auto_invite(session, outcome.application_id)
+    except Exception:
+        session.rollback()
     return {"ok": True, "message": "Анкета отправлена!"}
 
 
