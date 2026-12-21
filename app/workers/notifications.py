@@ -63,7 +63,10 @@ def register_default_jobs() -> None:
     register_job("stage-open", lambda session, now: materialize_stage_open(session, now))
     register_job("application-deadline", lambda session, now: materialize_application_deadline(session, now))
     register_job("participation-reminders", lambda session, now: materialize_participation_reminders(session, now))
+    from app.domain.interview_guide import materialize_reserve_invitations
+
     register_job("interview-reminders", lambda session, now: materialize_interview_reminders(session, now))
+    register_job("interview-reserve-invites", lambda session, now: materialize_reserve_invitations(session, now))
 
 
 def main() -> None:

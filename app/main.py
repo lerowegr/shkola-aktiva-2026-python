@@ -89,6 +89,7 @@ def create_app() -> FastAPI:
     from app.api.decisions import router as decisions_router
     from app.api.forms import router as forms_router
     from app.api.interviews import router as interviews_router
+    from app.api.interviews_admin import router as interviews_admin_router
     from app.api.notifications import router as notifications_router
     from app.api.participation import router as participation_router
     from app.api.profile import router as profile_router
@@ -108,6 +109,7 @@ def create_app() -> FastAPI:
     app.include_router(decisions_router)
     app.include_router(participation_router)
     app.include_router(interviews_router)
+    app.include_router(interviews_admin_router)
     return app
 
 
