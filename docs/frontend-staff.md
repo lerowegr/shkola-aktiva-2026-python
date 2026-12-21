@@ -143,6 +143,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from app.web.staff import STAFF_PAGES, create_staff_environment, page_for_url
 
+
 def staff_page(request: Request, path: str, context: dict):
     user = request.state.user  # из тикета 05
     if user is None:

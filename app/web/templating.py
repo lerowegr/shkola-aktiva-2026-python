@@ -160,6 +160,11 @@ def build_environment(manifest: FrontendManifest, templates_dir: Path | str | No
         }
     )
     env.filters["json_script"] = _inline_json
+    # Фильтры и глобалы кабинета организатора/админки (тикет 29) живут в
+    # общем Jinja-окружении, чтобы staff-шаблоны рендерились тем же env.
+    from app.web.staff import register_staff_filters
+
+    register_staff_filters(env)
     return env
 
 

@@ -1,20 +1,10 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
-const clientDirs = ["shared", "islands", "games", "entries"];
-
-function filesIn(dir: string): string[] {
-  const result: string[] = [];
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry);
-    if (statSync(full).isDirectory()) result.push(...filesIn(full));
-    else if (/\.(ts|vue)$/.test(entry) && !entry.endsWith(".test.ts")) result.push(full);
-  }
-  return result;
-}
+const modules = import.meta.glob(
+  ["../shared/**/*.{ts,vue}", "../islands/**/*.{ts,vue}", "../games/**/*.{ts,vue}", "../entries/**/*.{ts,vue}"],
+  { query: "?raw", import: "default", eager: true },
+) as Record<string, string>;
 
 describe("клиентские модули не тянут сервер", () => {
   it("нет импортов серверных модулей, Nuxt и Prisma", () => {
@@ -27,12 +17,10 @@ describe("клиентские модули не тянут сервер", () =>
       /from\s+["']\.\.\/\.\.\/app\//,
     ];
     const offenders: string[] = [];
-    for (const dir of clientDirs) {
-      for (const file of filesIn(join(root, dir))) {
-        const text = readFileSync(file, "utf8");
-        for (const pattern of forbidden) {
-          if (pattern.test(text)) offenders.push(`${relative(root, file)}: ${pattern}`);
-        }
+    for (const [file, text] of Object.entries(modules)) {
+      if (file.endsWith(".test.ts")) continue;
+      for (const pattern of forbidden) {
+        if (pattern.test(text)) offenders.push(`${file}: ${pattern}`);
       }
     }
     expect(offenders).toEqual([]);

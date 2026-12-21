@@ -4,15 +4,13 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.actions import ActionPayload, action
 from app.api.deps import require_permission, require_profile, require_signed_in, require_user
-from app.core.audit import write_audit
 from app.core.season import require_current_season_id
 from app.core.serialization import json_ready
 from app.db.session import get_db
@@ -21,11 +19,9 @@ from app.domain.participation import (
     load_participation,
     read_arrival_poll,
     save_arrival_choice,
-    selection_csv,
     submit_participation,
 )
 from app.domain.users.actor import CurrentUser
-from app.models import Applications, Participation
 
 router = APIRouter()
 
@@ -102,35 +98,6 @@ def arrival_post(
     return {"ok": ok, "message": "Спасибо за твой ответ" if ok else "Опрос недоступен. Обратись к организаторам."}
 
 
-@router.get("/api/staff/decisions/selection.csv")
-def selection_csv_get(
-    session: Annotated[Session, Depends(get_db)],
-    actor: Annotated[CurrentUser, Depends(require_permission("applications.decide"))],
-    kind: Annotated[str, Query()] = "",
-) -> Response:
-    if kind not in ("completed", "participation"):
-        raise HTTPException(status_code=400, detail="Выберите тип выгрузки.")
-    season_id = require_current_season_id(session)
-    file = selection_csv(session, season_id, kind)
-    write_audit(
-        session,
-        actor_id=actor.id,
-        action="decision.export",
-        entity_type="season",
-        entity_id=season_id,
-        meta={"kind": kind, "count": file["count"]},
-    )
-    session.commit()
-    return Response(
-        content=file["text"],
-        media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="sha-{kind}.csv"',
-            "Cache-Control": "private, no-store",
-        },
-    )
-
-
 @router.post("/api/admin/participation/invite")
 def participation_invite(
     session: Annotated[Session, Depends(get_db)],
@@ -148,49 +115,6 @@ def participation_invite(
         QUESTIONS,
     )
     return {"ok": True, "invited": count, "message": f"Приглашения отправлены: {count}."}
-
-
-@router.get("/api/staff/decisions/participation-scan")
-def participation_scan_get(
-    session: Annotated[Session, Depends(get_db)],
-    actor: Annotated[CurrentUser, Depends(require_permission("applications.decide"))],
-    applicationId: Annotated[str | None, Query()] = None,
-) -> Response:
-    if not applicationId:
-        raise HTTPException(status_code=400, detail="Укажите анкету.")
-    season_id = require_current_season_id(session)
-    row = session.execute(
-        select(Participation, Applications)
-        .join(Applications, Applications.id == Participation.applicationId)
-        .where(
-            Participation.applicationId == applicationId,
-            Applications.seasonId == season_id,
-            Participation.submittedAt.is_not(None),
-        )
-    ).first()
-    record = row[0] if row is not None else None
-    if record is None or not record.consentScan or not record.scanMime:
-        raise HTTPException(status_code=404, detail="Заявление не найдено.")
-    scan_bytes = bytes(record.consentScan)
-    scan_mime = record.scanMime
-    extensions = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png"}
-    write_audit(
-        session,
-        actor_id=actor.id,
-        action="participation.scan.download",
-        entity_type="application",
-        entity_id=applicationId,
-    )
-    session.commit()
-    return Response(
-        content=scan_bytes,
-        media_type=scan_mime,
-        headers={
-            "Content-Disposition": f'attachment; filename="parent-consent.{extensions.get(scan_mime, "bin")}"',
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
 
 
 @router.get("/api/admin/broadcast/arrival-results")

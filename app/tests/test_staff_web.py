@@ -1307,7 +1307,7 @@ def page_contexts() -> dict[str, dict[str, Any]]:
 
 def render(template: str, context: dict[str, Any]) -> str:
     env = web.create_staff_environment(str(TEMPLATES))
-    return env.get_template(template.split("#", 1)[0]).render(**context)
+    return str(env.get_template(template.split("#", 1)[0]).render(**context))
 
 
 @pytest.mark.parametrize("template", list(page_contexts().keys()))
@@ -1763,6 +1763,8 @@ def test_templates_have_no_nuxt_only_syntax_or_links() -> None:
 def test_frontend_modules_do_not_import_server() -> None:
     forbidden = ("~~/lib/db", "app.models", "app.api", "from app.", "node:fs", "child_process")
     for path in FRONTEND.rglob("*.ts"):
+        if "node_modules" in path.parts or ".frontend-dist" in path.parts:
+            continue
         text = path.read_text(encoding="utf-8")
         for needle in forbidden:
             assert needle not in text, f"{path}: {needle}"

@@ -70,9 +70,8 @@ export function useAssessmentNotes(options: { groupId: string; initial: Assessme
     if (polling || document.visibilityState !== "visible") return;
     polling = true;
     try {
-      const result = await apiFetch<AssessmentNotesData>("/api/staff/assessment/notes", {
+      const result = await apiFetch<AssessmentNotesData>(`/api/staff/assessment/notes?groupId=${encodeURIComponent(options.groupId)}`, {
         method: "GET",
-        body: undefined,
         redirectOn401: false,
       });
       if (result.ok) absorb(result.data as unknown as AssessmentNotesData);

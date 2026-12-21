@@ -126,6 +126,7 @@ FAQ, JSON-LD Organization/FAQPage, OG/canonical), а `entries/landing.ts`
 
 ```python
 from app.web import include_web
+
 ...
 include_web(app)
 ```

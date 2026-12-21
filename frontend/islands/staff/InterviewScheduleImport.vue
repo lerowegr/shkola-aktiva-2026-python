@@ -72,7 +72,7 @@ async function submit(preview: boolean) {
   });
   pending.value = false;
   const data = response.ok ? response.data : { ok: false, message: response.data.message || "Не получилось." };
-  result.value = data;
+  result.value = { ok: Boolean(data.ok), message: data.message };
   if (data.ok && preview && typeof data.version === "string") version.value = data.version;
   if (data.ok && snapshot === text.value) checkedText.value = preview ? snapshot : null;
   if (data.ok && !preview) {

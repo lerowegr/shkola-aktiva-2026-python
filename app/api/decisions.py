@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-from io import BytesIO
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
-from openpyxl import Workbook  # type: ignore[import-untyped]
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.actions import ActionPayload, action
 from app.api.deps import require_permission
-from app.core.audit import audit, write_audit
+from app.core.audit import audit
 from app.core.config import get_settings
 from app.core.ids import new_cuid
 from app.core.season import require_current_season_id
@@ -268,49 +266,4 @@ def decision_comments(
                 ]
             }
         )
-    )
-
-
-@router.get("/api/staff/decisions/export")
-def decision_export(
-    response: Response,
-    session: Annotated[Session, Depends(get_db)],
-    actor: Annotated[CurrentUser, Depends(require_permission("applications.decide"))],
-) -> Response:
-    season_id = require_current_season_id(session)
-    rows = rank_final(session, season_id)
-    workbook = Workbook()
-    passed = workbook.active
-    passed.title = "Проходят"
-    passed.append(["Фамилия и имя", "Факультет", "Средний балл", "Решение"])
-    reserve_sheet = workbook.create_sheet("Резерв")
-    reserve_sheet.append(["Фамилия и имя", "Факультет", "Средний балл", "Решение"])
-    passed_count = reserve_count = 0
-    for row in rows:
-        if row["decision"] == "PASSED":
-            passed.append([row["name"], row["faculty"] or "", row["average"], "Пройден"])
-            passed_count += 1
-        elif row["decision"] == "RESERVE":
-            reserve_sheet.append([row["name"], row["faculty"] or "", row["average"], "Резерв"])
-            reserve_count += 1
-    buffer = BytesIO()
-    workbook.save(buffer)
-
-    write_audit(
-        session,
-        actor_id=actor.id,
-        action="decision.export",
-        entity_type="season",
-        entity_id=season_id,
-        meta={"passed": passed_count, "reserve": reserve_count},
-    )
-    session.commit()
-    headers = {
-        "Content-Disposition": 'attachment; filename="sha-final-lists.xlsx"',
-        "Cache-Control": "private, no-store",
-    }
-    return Response(
-        content=buffer.getvalue(),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers=headers,
     )

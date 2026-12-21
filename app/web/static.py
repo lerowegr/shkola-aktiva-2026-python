@@ -15,6 +15,9 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+STAFF_STATIC_DIR = PROJECT_ROOT / "app" / "static" / "staff"
+
 IMMUTABLE = "public, max-age=31536000, immutable"
 NO_CACHE = "no-cache"
 PUBLIC_CACHE = "public, max-age=86400"
@@ -121,6 +124,10 @@ def create_static_router(
     @router.get("/participation/{file_path:path}")
     def participation(file_path: str) -> FileResponse:
         return _serve(public_roots, f"participation/{file_path}", PUBLIC_CACHE)
+
+    @router.get("/static/staff/{file_path:path}")
+    def staff_static(file_path: str) -> FileResponse:
+        return _serve((STAFF_STATIC_DIR,), file_path, PUBLIC_CACHE)
 
     @router.get("/_nuxt/{file_path:path}")
     def legacy_nuxt(file_path: str) -> FileResponse:

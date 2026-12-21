@@ -105,8 +105,6 @@ async function pollNotes() {
     polling = false;
   }
 }
-void poll;
-
 onMounted(() => {
   timer = setInterval(pollNotes, POLL_MS);
 });

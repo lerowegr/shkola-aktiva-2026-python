@@ -1,4 +1,4 @@
-import "../styles/candidate.css";
+import "../src/styles/main.css";
 
 import PwaCandidate from "../islands/cabinet/PwaCandidate.vue";
 import { mountWhenReady } from "./mount";

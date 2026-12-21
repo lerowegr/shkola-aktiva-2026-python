@@ -35,7 +35,7 @@ defineProps<{
             :value="store.draft(groupKey(column.id))"
             @input="store.onGroup(($event.target as HTMLTextAreaElement).value)"
           />
-          <p v-if="store.failed.value[groupKey(column.id)]" class="text-danger xs">{{ store.failed.value[groupKey(column.id)] }}</p>
+          <p v-if="store.failed[groupKey(column.id)]" class="text-danger xs">{{ store.failed[groupKey(column.id)] }}</p>
         </template>
         <p v-else-if="store.texts.get(groupKey(column.id))" class="small pre-line">{{ store.texts.get(groupKey(column.id)) }}</p>
         <p v-else class="muted xs">Пока пусто</p>
@@ -70,8 +70,8 @@ defineProps<{
               :value="store.draft(taskKey(task.id, applicationId, column.id))"
               @input="store.onTask(applicationId, task.id, ($event.target as HTMLTextAreaElement).value)"
             />
-            <p v-if="store.failed.value[taskKey(task.id, applicationId, column.id)]" class="text-danger xs">
-              {{ store.failed.value[taskKey(task.id, applicationId, column.id)] }}
+            <p v-if="store.failed[taskKey(task.id, applicationId, column.id)]" class="text-danger xs">
+              {{ store.failed[taskKey(task.id, applicationId, column.id)] }}
             </p>
           </template>
           <p v-else-if="store.texts.get(taskKey(task.id, applicationId, column.id))" class="small pre-line">

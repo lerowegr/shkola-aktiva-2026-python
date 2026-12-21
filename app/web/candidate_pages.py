@@ -47,6 +47,12 @@ from app.web.auth_guard import auth_redirect, login_redirect
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+try:
+    from app.web.staff import register_staff_filters as _register_staff_filters
+
+    _register_staff_filters(templates.env)
+except Exception:  # pragma: no cover - фильтры нужны только staff-шаблонам
+    pass
 
 
 class ViteAssets:
@@ -71,9 +77,15 @@ class ViteAssets:
 
     def _entry(self, entry: str) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
         manifest = self._manifest()
-        key = entry if entry.endswith(".ts") else f"entries/{entry}.ts"
-        if key not in manifest:
-            raise RuntimeError(f"В манифесте Vite нет входа {key}.")
+        candidates = [entry, f"entries/{entry}.ts", f"src/entries/{entry}.ts", f"{entry}.ts"]
+        key = next((name for name in candidates if name in manifest), None)
+        if key is None:
+            key = next(
+                (name for name in manifest if name.endswith(f"/entries/{entry}.ts") or name.endswith(f"/{entry}.ts")),
+                None,
+            )
+        if key is None:
+            raise RuntimeError(f"В манифесте Vite нет входа entries/{entry}.ts.")
         return manifest, manifest[key]
 
     def script(self, entry: str) -> str:
@@ -277,26 +289,54 @@ def _load_arrival_poll(session: Session, user: CurrentUser, notification_id: str
     return cast(dict[str, Any], json_ready(poll)) if poll is not None else None
 
 
-# Тикет 25 ещё не в этой ветке: страницы игр/рейтинга/задания дня отдают
-# пустые начальные данные, а остров запрашивает API после загрузки.
-# После слияния 25 сюда подставляются те же вызовы, что у /api/cabinet/*:
-# standings(), overallBoard(), dailyStatus(), loadCandidateTest(), gameBoard().
+# Тикет 25: начальные данные страниц игр, рейтинга, задания дня и теста.
+# Если сессия недоступна (изолированный рендер/тесты без БД), остров сам
+# догружает данные через API — поэтому ошибки чтения дают None, не 500.
 
 
-def _load_daily(_session: Session, _user: CurrentUser) -> Any:
-    return None
+def _load_daily(session: Session, user: CurrentUser) -> Any:
+    try:
+        from app.domain.games.daily import daily_status
+
+        return cast(dict[str, Any], json_ready(daily_status(session, user.id)))
+    except Exception:
+        return None
 
 
-def _load_rating(_session: Session, _user: CurrentUser) -> Any:
-    return None
+def _load_rating(session: Session, user: CurrentUser) -> Any:
+    try:
+        from app.domain.games.board import overall_board
+
+        return cast(dict[str, Any], json_ready(overall_board(session, user.id, staff=user.is_staff)))
+    except Exception:
+        return None
 
 
-def _load_games(_session: Session, _user: CurrentUser) -> Any:
-    return None
+def _load_games(session: Session, user: CurrentUser) -> Any:
+    try:
+        from app.domain.games.results import standings
+
+        return cast(list[dict[str, Any]], json_ready(standings(session, user.id)))
+    except Exception:
+        return None
 
 
-def _load_test(_session: Session, _user: CurrentUser) -> Any:
-    return None
+def _load_test(session: Session, user: CurrentUser) -> Any:
+    try:
+        from app.domain.quiz.store import load_candidate_test
+
+        return cast(dict[str, Any], json_ready(load_candidate_test(session, user.id)))
+    except Exception:
+        return None
+
+
+def _load_game_board(session: Session, user: CurrentUser, game: str) -> Any:
+    try:
+        from app.domain.games.board import game_board
+
+        return cast(dict[str, Any], json_ready(game_board(session, game, user.id, staff=user.is_staff)))
+    except Exception:
+        return None
 
 
 # --- Вход, пароль, приглашение ---------------------------------------------
@@ -586,7 +626,7 @@ def cabinet_game_page(
             extra={"error_title": "Такой игры нет", "error_message": "Проверьте адрес или вернитесь ко всем играм."},
         )
     kind, title, about = found
-    initial: dict[str, Any] = {"user": _user_dict(user), "game": kind, "board": None}
+    initial: dict[str, Any] = {"user": _user_dict(user), "game": kind, "board": _load_game_board(session, user, kind)}
     return _render(
         request,
         "cabinet/games/game.html.j2",

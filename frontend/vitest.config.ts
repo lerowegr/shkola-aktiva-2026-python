@@ -8,10 +8,14 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
+      "@shared": fileURLToPath(new URL("./shared", import.meta.url)),
+      "@games": fileURLToPath(new URL("./games", import.meta.url)),
+      "@islands": fileURLToPath(new URL("./islands", import.meta.url)),
     },
   },
   test: {
     environment: "happy-dom",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "tests/**/*.test.ts", "games/**/*.test.ts"],
+    globals: false,
   },
 });
