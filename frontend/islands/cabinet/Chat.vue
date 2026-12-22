@@ -99,13 +99,13 @@ function onKey(event: KeyboardEvent): void {
             <p
               v-if="message.author === 'BOT' || message.author === 'STAFF'"
               class="mb-0.5 flex items-center gap-1 text-xs font-semibold"
-              :class="mine(message) ? 'text-white/80' : 'text-ink-soft'"
+              :class="mine(message) ? 'text-white' : 'text-ink-soft'"
             >
               <Bot v-if="message.author === 'BOT'" class="size-3.5" aria-hidden="true" />
               {{ message.author === "BOT" ? "Бот" : side === "candidate" ? "Организаторы" : message.authorName ?? "Вы" }}
             </p>
             <p class="break-words whitespace-pre-line">{{ message.text }}</p>
-            <p class="mt-1 text-right text-[11px]" :class="mine(message) ? 'text-white/70' : 'text-ink-soft'">
+            <p class="mt-1 text-right text-[11px]" :class="mine(message) ? 'text-white' : 'text-ink-soft'">
               <template v-if="message.via === 'TELEGRAM'">через Telegram · </template>{{ mskTime(message.createdAt) }}
             </p>
           </div>

@@ -32,7 +32,7 @@ onMounted(async () => {
     if (words.length) {
       gsap.fromTo(
         words,
-        { opacity: 0.16 },
+        { opacity: 0.7 }, // контраст >= 4.5:1 даже в начале появления
         {
           opacity: 1,
           stagger: 0.05,

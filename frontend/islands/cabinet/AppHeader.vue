@@ -22,7 +22,6 @@ defineProps<{ user: CurrentUser | null }>();
         <NotificationBell />
         <a
           :href="user.isStaff ? '/staff/me' : '/cabinet/profile'"
-          :aria-label="user.isStaff ? 'Мой кабинет' : 'Мой профиль'"
           class="flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-1 text-right transition hover:bg-white/10"
         >
           <span class="min-w-0">

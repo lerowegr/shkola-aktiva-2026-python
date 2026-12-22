@@ -48,7 +48,17 @@
     {% set _ = filtered.append(row) %}
   {% endif %}
 {% endfor %}
-{% set sorted_rows = filtered|sort(attribute='decision') if sort_mode == 'decision' else filtered %}
+{% set decision_order = ['PASSED', 'RESERVE', 'REJECTED', none] %}
+{% set sorted_rows = [] %}
+{% if sort_mode == 'decision' %}
+  {% for outcome in decision_order %}
+    {% for row in filtered %}
+      {% if row.decision == outcome %}{% set _ = sorted_rows.append(row) %}{% endif %}
+    {% endfor %}
+  {% endfor %}
+{% else %}
+  {% set sorted_rows = filtered %}
+{% endif %}
 {% set displayed = [] %}
 {% for row in sorted_rows %}
   {% if not participation_filter or (row.participation and row.participation.state == participation_filter) %}

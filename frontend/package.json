@@ -12,7 +12,8 @@
     "test:node": "node --test charts/*.test.ts shared/*.test.ts",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "typecheck": "vue-tsc --noEmit -p tsconfig.json"
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "screenshots": "node e2e/capture-baseline.mjs"
   },
   "dependencies": {
     "@date-fns/tz": "^1.5.0",
@@ -35,6 +36,7 @@
     "@types/node": "^24.0.0",
     "@types/three": "^0.186.0",
     "@vitejs/plugin-vue": "^6.0.9",
+    "axe-core": "^4.14.1",
     "esbuild": "^0.25.0",
     "happy-dom": "^20.0.0",
     "tailwindcss": "^4.3.3",

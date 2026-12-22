@@ -179,6 +179,9 @@ ol {
 .hidden {
   display: none !important;
 }
+[hidden] {
+  display: none !important;
+}
 
 /* ── Иконки, знак, аватар ───────────────────────────────────────────── */
 .icon {
@@ -412,9 +415,10 @@ ol {
   width: 100%;
 }
 .staff-main > .page {
+  --page-pad-x: 1rem;
   max-width: 72rem;
   margin: 0 auto;
-  padding: 2rem 1rem;
+  padding: 2rem var(--page-pad-x);
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
@@ -517,6 +521,15 @@ ol {
   }
   .split--review {
     grid-template-columns: minmax(0, 1fr) 400px;
+  }
+  .split--2-3 {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .split--3-2 {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .split--site {
+    grid-template-columns: 200px minmax(0, 1fr);
   }
 }
 
@@ -624,7 +637,7 @@ ol {
 }
 .pill--danger {
   background: var(--color-brand-red-soft);
-  color: var(--color-danger);
+  color: #8f0f0e;
 }
 .tag {
   display: inline-flex;
@@ -741,7 +754,7 @@ ol {
   border-color: var(--color-ink-soft);
 }
 .btn--telegram {
-  background: #229ed9;
+  background: #1877a3;
   color: #fff;
 }
 .btn--danger {
@@ -1563,8 +1576,8 @@ td.num {
   height: 1.5rem;
   flex-shrink: 0;
   border-radius: 0.45rem;
-  background: rgb(28 99 255 / 0.1);
-  color: var(--color-accent);
+  background: rgb(28 99 255 / 0.06);
+  color: #1546c4;
   font-size: 0.72rem;
   font-weight: 600;
 }
@@ -2088,8 +2101,8 @@ legend {
   position: sticky;
   bottom: 0;
   z-index: 10;
-  margin: 0 -1rem -2rem;
-  padding: 0.75rem 1rem env(safe-area-inset-bottom, 0.75rem);
+  margin: 0 calc(var(--page-pad-x, 1rem) * -1) -2rem;
+  padding: 0.75rem var(--page-pad-x, 1rem) env(safe-area-inset-bottom, 0.75rem);
   background: color-mix(in srgb, var(--color-paper) 95%, transparent);
   border-top: 1px solid var(--color-line);
   backdrop-filter: blur(8px);
@@ -2241,7 +2254,8 @@ legend {
     padding: 0.6rem 0.75rem;
   }
   .staff-main > .page {
-    padding: 1.25rem 0.75rem;
+    --page-pad-x: 0.75rem;
+    padding: 1.25rem var(--page-pad-x);
     gap: 1.1rem;
   }
   .card,
@@ -2361,6 +2375,20 @@ legend {
 }
 .overflow-x-auto {
   overflow-x: auto;
+}
+.min-w-0 {
+  min-width: 0;
+}
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.block {
+  display: block;
+}
+.is-hidden {
+  display: none !important;
 }
 .text-sm {
   font-size: 0.875rem;

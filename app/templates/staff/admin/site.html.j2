@@ -203,7 +203,7 @@
   </div>
 
   <form id="site-form" method="post" action="/api/admin/site/save" novalidate>
-    <div class="split" style="grid-template-columns:200px minmax(0,1fr)">
+    <div class="split split--site">
       <nav class="tablist" role="tablist" aria-label="Разделы сайта" data-tabs data-tab-scope="#site-panels" style="flex-direction:column;align-self:start">
         {% for key in section_keys %}
         <button type="button" role="tab" class="tab" data-tab="{{ key }}" aria-selected="{{ 'true' if key == 'hero' else 'false' }}" style="justify-content:space-between">{{ section_labels[key] }}</button>

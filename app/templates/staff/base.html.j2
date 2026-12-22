@@ -23,7 +23,7 @@
 <a class="skip-link" href="#staff-main">Перейти к содержимому</a>
 <header class="staff-header">
   <div class="staff-header-bar">
-    <a href="/" class="staff-brand" aria-label="Школа Актива — на сайт">
+    <a href="/" class="staff-brand">
       {{ mark('size-8') }}
       <span class="staff-brand-text">Школа Актива</span>
     </a>
@@ -35,7 +35,7 @@
           <span class="staff-bell-badge" aria-hidden="true">{{ notifications_unread if notifications_unread < 10 else '9+' }}</span>
         {% endif %}
       </a>
-      <a href="/staff/me" class="staff-me-link" aria-label="Мой кабинет">
+      <a href="/staff/me" class="staff-me-link">
         <span class="staff-me-text">
           <span class="staff-me-name">{{ user.name|default(user.firstName|default('Организатор')) }}</span>
           <span class="staff-me-role">Организатор · мой кабинет</span>
