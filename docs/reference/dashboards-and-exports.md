@@ -20,22 +20,14 @@
 | `app/api/staff/decisions_exports.py` | `GET /api/staff/decisions/export`, `/selection.csv`, `/participation-scan` |
 | `app/api/admin/quiz_results.py` | `GET /api/admin/quiz/results`, `/results.csv` |
 
-## Подключение роутеров
+## Подключение роутеров (выполнено)
 
-```python
-from app.api.admin.quiz_results import router as quiz_results_router
-from app.api.staff.dashboards import router as dashboards_router
-from app.api.staff.decisions_exports import router as decisions_exports_router
-
-app.include_router(dashboards_router)
-app.include_router(quiz_results_router)
-app.include_router(decisions_exports_router)
-
-# ВНИМАНИЕ: в app/api/decisions.py и app/api/participation.py остались
-# старые обработчики тех же путей (/api/staff/decisions/export,
-# /selection.csv, /participation-scan). Либо удалите их, либо
-# подключайте decisions_exports_router РАНЬШЕ этих роутеров.
-```
+Роутеры `dashboards`, `quiz_results` и `decisions_exports` подключены в
+`app/main.py`. `decisions_exports_router` зарегистрирован раньше
+`decisions_router` и `participation_router`, поэтому его обработчики
+`/api/staff/decisions/export`, `/selection.csv`, `/participation-scan`
+срабатывают раньше старых маршрутов; страницы дашбордов и выгрузок открываются
+через `staff_pages_router`.
 
 ## Правила расчётов
 

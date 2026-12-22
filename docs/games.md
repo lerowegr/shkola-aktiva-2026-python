@@ -1,9 +1,10 @@
 # Мини-игры, ежедневное задание, рейтинг и «Тест про ША»
 
 Документ описывает перенос тикета 25. Код разделён на чистые правила, работу с
-базой и HTTP-маршруты; интерфейс игр и страницы админки переносятся в тикетах
-28–29. Схема базы и Alembic не менялись: используются таблицы `game_results`,
-`daily_solutions`, `quiz_questions`, `quiz_attempts` и enum `GameKind`.
+базой и HTTP-маршруты; интерфейс игр и страницы админки перенесены и
+интегрированы в тикетах 28–29. Схема базы и Alembic не менялись:
+используются таблицы `game_results`, `daily_solutions`, `quiz_questions`,
+`quiz_attempts` и enum `GameKind`.
 
 ## Модули
 
@@ -152,20 +153,14 @@
 отдают 401/403/404 в форме h3 `{statusCode, statusMessage}`. Внутренняя ошибка —
 500 с общим русским текстом.
 
-## Подключение роутеров
+## Подключение роутеров (выполнено)
 
-В `app/main.py` в `create_app()` добавить импорты и регистрацию:
-
-```python
-from app.api.admin.quiz import router as admin_quiz_router
-from app.api.cabinet.games import router as games_router
-from app.api.cabinet.test import router as cabinet_test_router
-
-# рядом с остальными include_router(...)
-app.include_router(games_router)
-app.include_router(cabinet_test_router)
-app.include_router(admin_quiz_router)
-```
+Роутеры `cabinet_games`, `cabinet_test` и `admin_quiz` подключены в
+`app/main.py`; страницы `/cabinet/games*` и `/staff/admin/quiz` подключены
+через `candidate_pages_router` и `staff_pages_router` (тикеты 28–29).
+Загрузчики страниц игр, рейтинга, задания дня и теста вызывают доменные
+функции (`daily_status`, `overallBoard`, `standings`, `game_board`,
+`loadCandidateTest`).
 
 ## Тесты
 
@@ -188,11 +183,13 @@ DATABASE_URL=postgresql+psycopg://sha:sha@localhost:5432/sha_test mypy app
 DATABASE_URL=postgresql+psycopg://sha:sha@localhost:5432/sha_test pytest app/tests/games
 ```
 
-## Что осталось вне тикета 25
+## Что осталось вне тикета 25 (смежные зоны, интегрированы)
 
-- Vue-страницы и компоненты игр, ежедневного задания, рейтинга, теста и админки
-  теста — тикеты 28–29.
-- Дашборды, использующие `gamesActivity`/`testRows`/`testStats` — тикет 26.
+- Vue-страницы и компоненты игр, ежедневного задания, рейтинга, теста и
+  админки теста — реализованы в тикетах 28–29 и работают через
+  `app/web/candidate_pages.py` и `app/web/staff_pages.py`.
+- Дашборды, использующие `gamesActivity`/`testRows`/`testStats` — тикет 26
+  (маршруты `/api/staff/dashboards*` подключены).
 - Импорт старых результатов бота из внешнего источника — скрипт `import-bot-test`
   тикета 03; этот тикет читает уже перенесённые попытки `source=BOT` по Telegram.
 - Старые результаты обычных игр не импортируются: источника, кроме текущей базы,

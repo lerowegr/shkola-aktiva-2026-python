@@ -164,9 +164,10 @@ include_web(app)
 - `get_landing_user` → сессия, ошибка считается гостем;
 - `get_test_user` → `require`-сессия для `/test`.
 
-ВАЖНО: `app/main.py`, `pyproject.toml`, `app/models`, `alembic` в тикете 27
-не изменялись. Подключение `include_web(app)` и добавление зависимости
-`jinja2` (уже есть в `pyproject.toml`) — шаг интегратора.
+`app/main.py` подключает `include_web(app)`, `candidate_pages_router` и
+`staff_pages_router`; `jinja2` уже в `pyproject.toml` и `uv.lock`. Сборка
+клиента обязательна перед запуском web (`npm run build` в `frontend/`);
+манифест читается из `.frontend-dist` (`FRONTEND_DIST_DIR`).
 
 ## Static и переходный период
 
@@ -179,8 +180,10 @@ include_web(app)
   docx и т.д.);
 - старые `/_nuxt/*` и `/_fonts/*` — из read-only каталога
   `LEGACY_PUBLIC_DIR` (или `<repo>/legacy-public`, если каталог есть).
-  Пути защищены от `..`; при отсутствии каталога — 404. Каталог старого
-  релиза подкладывает тикет 30 (минимум 30 дней после переключения).
+  Пути защищены от `..`; при отсутствии каталога — 404. На сервере каталог
+  старого релиза лежит в `/root/sha-site/legacy-public` и монтируется
+  read-only в `/app/legacy-public` (минимум 30 дней после переключения, см.
+  `docs/deploy.md`).
 
 ## Тесты
 
@@ -195,9 +198,8 @@ include_web(app)
 
 ## Что осталось вне тикета
 
-- 44 остальные страницы, 55 остальных компонентов, бэкенд API `/api/site`,
-  `/api/cabinet/test*`, `/api/push/*`, `/notifications*`, бот — тикеты
-  24/25/22/28/29.
+- Интеграция выполнена: `app/main.py` подключает `include_web`, страницы
+  тикетов 28–29 и API 06–26; тикеты 25/27/28/29 сведены в основной ветке.
 - Playwright/Lighthouse и проверка на реальных устройствах/стенде со старой
   PWA и VAPID-ключами — ручной/интеграционный этап тикетов 30 и приёмки.
 - Лицензии Konkovo/Bickham/Retrogression требуют решения владельца (см.

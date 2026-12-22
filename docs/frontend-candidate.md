@@ -36,13 +36,13 @@
   (`beforeinstallprompt` + инструкция iOS «Поделиться → На экран „Домой“»),
   обновление service worker с подтверждением посреди формы (`SKIP_WAITING`,
   `controllerchange`, событие `sha:update-available`), офлайн-полоса,
-  ежечасная проверка обновлений; регистрация `/sw.js`, если её ещё нет
-  (после интеграции тикета 27 второй регистрации не будет). Подписка на пуши —
+  ежечасная проверка обновлений; общая регистрация `/sw.js` из тикета 27
+  (`entries/pwa.ts`), повторной регистрации нет. Подписка на пуши —
   `usePush` в настройках (состояния `loading/off/on/denied/needs-install/unsupported`).
 - **Telegram Mini App:** `frontend/shared/telegram-entry.ts` подключается на всех
   страницах (подпись `initData` в `sessionStorage`, `ready()`, `expand()`),
   ссылка «Открыть мини-приложение в Telegram» на `/login`, `miniapp-entry.ts`
-  для `/tg?to=` (оболочка `/tg` — тикет 29).
+  для `/tg?to=` (оболочка `/tg` реализована в тикете 29).
 - **Доступность и 375 px:** подписи полей, `aria-invalid`, `aria-live`, роли
   `radiogroup/tablist/switch/dialog`, фокус-visible, клавиатура в Select/
   DateTime/играх/Wizard, `prefers-reduced-motion` для переходов и анимаций,
@@ -104,70 +104,35 @@
 5. Неизвестная игра → HTML 404 «Такой игры нет».
 6. Все страницы отдают `X-Robots-Tag: noindex` и `Cache-Control: private, no-store`.
 
-## Как встроить
+## Интеграция (выполнена)
 
-`app/main.py` в этой ветке не изменялся (по условию тикета). Добавьте роутер
-страниц после подключения общих страниц тикета 27:
+Роутеры страниц подключены в `app/main.py`: `include_web(app)` (тикет 27),
+`candidate_pages_router` (28) и `staff_pages_router` (29); API-маршруты
+тикетов 06–26 также на месте. Сборка клиента (`cd frontend && npm ci && npm
+run build`) кладёт бандл и manifest в `.frontend-dist/` (переопределяется
+`FRONTEND_DIST_DIR`); веб-слой раздаёт `/assets/*`, `/sw.js`,
+`/manifest.webmanifest`, `/offline.html`, `/brand/*`, `/fonts/*`, `/icons/*`,
+`/participation/*` и старые `/_nuxt/*`, `/_fonts/*` из read-only
+`legacy-public` (переменная `LEGACY_PUBLIC_DIR`, см. `docs/deploy.md`).
 
-```python
-from app.web.candidate_pages import router as candidate_pages_router
+Что сведено при интеграции:
 
-app.include_router(candidate_pages_router)
-```
-
-Что нужно со стороны тикета 27:
-
-1. **Сборка фронтенда:** `cd frontend && npm ci && npm run build` кладёт бандл и
-   `manifest.json` в `.frontend-dist/`. Путь можно переопределить
-   `FRONTEND_DIST_DIR`. FastAPI должен раздавать `.frontend-dist/assets/*` по
-   пути `/assets/*` (в манифесте Vite файлы уже с префиксом `assets/`).
-2. **Публичная статика:** `/brand/*`, `/fonts/*`, `/icons/*`, `/favicon-32.png`,
-   `/manifest.webmanifest`, `/sw.js`, `/offline.html`,
-   `/participation/parent-consent.docx` — из тикета 27. В этой ветке их нет.
-3. **Шаблоны:** наши шаблоны наследуют `app/templates/cabinet/_base.html.j2`
-   (блоки `title`, `description`, `head`, `content`) и используют контекст
-   `page_title`, `entry`, `initial`, `user`, `config` и функции
-   `vite_script(entry)` / `vite_styles(entry)`. Если каркас 27 вводит свой
-   `base.html.j2` с другими именами блоков — перенесите содержимое
-   `{% block content %}` и `{% block head %}` (шапка/мета/подключение
-   `entries/*.ts` и стилей) или замените `_base.html.j2` на общий partial;
-   контракт `data-island`, `data-island-props`, `data-sha-config`,
-   `data-sha-user` сохраните.
-4. **Дубли с 27 (свести к одному источнику):**
-   - `frontend/styles/candidate.css` ↔ `frontend/src/styles/main.css` (токены и
-     `@theme static` одинаковые; оставьте один файл);
-   - `frontend/islands/ui/*` ↔ общие `Ui*` тикета 27;
-   - `frontend/shared/{action,autosave,session,push,stopwatch,telegram-login}.ts`,
-     `moscow.ts`, `calendar.ts`, `avatar.ts`, `rich-help.ts`, `telegram.ts` ↔
-     `frontend/src/shared/*` тикета 27;
-   - `frontend/games/*` ↔ `frontend/src/games/*` тикета 27 (логика и тесты уже
-     перенесены, тесты зелёные);
-   - `PwaCandidate.vue` и регистрация SW в `frontend/shared/shell.ts` ↔
-     `AppUpdateBar`/`entries/pwa.ts` тикета 27: если `entries/pwa.ts` уже
-     регистрирует `/sw.js`, наша регистрация ничего не делает (проверяет
-     `getRegistration()`); полосу обновления оставьте одну (наша шлёт
-     `SKIP_WAITING` и перезагружает страницу, либо отключите её блок обновления).
-5. **Общие компоненты для 29:** `AppHeader.vue`, `NotificationBell.vue`,
-   `StageTimeline.vue`, `Chat.vue`, `Ui*`, `telegram.ts`/`telegram-entry.ts`
-   переиспользуются кабинетом организатора и Mini App. Оболочка `/tg`
-   (тикет 29) должна использовать `frontend/shared/lib/auth/miniapp-entry.ts`
-   (`miniAppTarget` для `?to=`/`?screen=`) и наш `telegram-entry.ts`.
-6. **Тикет 25 (игры, задание дня, рейтинг, тест):** в этой ветке ещё нет
-   доменных функций 25, поэтому загрузчики `_load_daily`, `_load_rating`,
-   `_load_games`, `_load_test` в `app/web/candidate_pages.py` возвращают `None`,
-   а острова догружают данные через API (`/api/cabinet/daily`,
-   `/api/cabinet/rating`, `/api/cabinet/games`, `/api/cabinet/test`). После
-   слияния 25 подставьте в эти четыре функции вызовы `daily_status`,
-   `overallBoard`, `standings`, `loadCandidateTest` (и `game_board` для
-   `/cabinet/games/{game}`), чтобы начальные данные совпадали с API без
-   клиентского запроса.
-7. **Контракты API (замечания для 30):** FastAPI-маршруты
-   `GET /api/cabinet/assessment` и `GET /api/cabinet/interview` отдают объект
-   напрямую, старый Nuxt — `{assessment}`/`{interview}`; клиент понимает оба
-   варианта (`unwrapKey`), а загрузчики страниц отдают старый конверт.
-   `GET /api/cabinet/messages` в FastAPI не содержит `telegram` — загрузчик
-   страницы добавляет `telegram: user.has_telegram`, клиент тоже умеет без него.
-   Серверные маршруты не менялись.
+1. **Тикет 25:** загрузчики `_load_daily`, `_load_rating`, `_load_games`,
+   `_load_test`, `_load_game_board` в `app/web/candidate_pages.py` вызывают
+   доменные функции `daily_status`, `overallBoard`, `standings`,
+   `loadCandidateTest`, `game_board`; при ошибке данных остров догружает API.
+2. **Тикет 27:** общий `base.html.j2`, `entries/pwa.ts`, `entries/shared.ts`,
+   единые `public/*`, Tailwind-токены и общие компоненты используются
+   кабинетом кандидата и staff; превью-стенд для e2e остаётся отдельным
+   (`frontend/e2e/preview_server.py`).
+3. **Тикет 29:** оболочка `/tg` использует `miniapp-entry.ts` и
+   `telegram-entry.ts`; общие `AppHeader`, `NotificationBell`,
+   `StageTimeline`, `Chat` переиспользуются staff-страницами.
+4. **Контракты API:** `GET /api/cabinet/assessment` и `GET /api/cabinet/interview`
+   отдают объект напрямую (клиент понимает оба варианта через `unwrapKey`), а
+   загрузчики страниц отдают конверт старого Nuxt `{assessment}`/`{interview}`;
+   `GET /api/cabinet/messages` не содержит `telegram` — загрузчик страницы
+   добавляет `telegram: user.has_telegram`, клиент работает и без него.
 
 ## PWA и Mini App
 
@@ -218,27 +183,19 @@ Playwright против реального стенда запускается �
 `E2E_LOGIN`/`E2E_PASSWORD` синтетического кандидата); для сценариев приглашения —
 `E2E_DB=1` и/или `E2E_INVITE_URL`.
 
-## Что не сделано / открытые вопросы
+## Что осталось / открытые вопросы
 
-- **Не изменён `app/main.py`** (запрет условия): роутер `candidate_pages` нужно
-  подключить одной строкой; без этого маршруты страниц не появятся.
-- **Тикет 27 не в этой ветке:** нет `public/*` (шрифты, иконки, бренд,
-  `offline.html`), `manifest.webmanifest`, `sw.js`, общего `base.html.j2` и
-  `entries/pwa.ts`. Наш `PwaCandidate` и `shell.ts` готовы работать поверх них;
-  в `frontend/e2e/preview_server.py` для тестов подставлены минимальные
-  заглушки манифеста/SW/офлайна. Изображения `/brand/*` в превью отдают 404 —
-  визуальная сверка с эталоном требует ассетов 27.
-- **Тикет 25:** загрузчики страниц игр/рейтинга/задания дня/теста — заглушки
-  `None` + клиентская догрузка API (см. выше).
-- **Тикет 29:** оболочка `/tg` и Mini App как страница не реализованы (наша
-  часть — telegram-entry, ссылка `/tg`, `miniapp-entry.ts` для `?to=`).
-- **Визуальная сверка:** эталонные скриншоты старого кабинета не сняты (старый
-  Nuxt-стенд с БД в этой ветке недоступен); матрица экранов/состояний и
-  инструкция — в `docs/visual-baseline/cabinet/README.md`. Ручная проверка на
-  реальном телефоне и в Telegram не проводилась.
-- **Серверные интеграционные/DB-тесты** (`/api/*` под реальной сессией) не
-  запускались: в окружении нет PostgreSQL с тестовой базой; запускались
-  модульные/рендер-тесты без БД и браузерные сценарии на стенде-превью.
+- **Визуальная сверка:** эталонные скриншоты старого кабинета не сняты; матрица
+  экранов/состояний и инструкция — в
+  `docs/visual-baseline/cabinet/README.md`. Ручная проверка на реальном
+  телефоне и в Telegram — на приёмке (тикет 30).
+- **Сценарии с живой базой:** `frontend/e2e/cabinet` в CI идёт против
+  стенда-превью с синтетическими данными; сценарии приглашения требуют
+  `E2E_DB=1`/`E2E_INVITE_URL` на стенде с БД. Серверные интеграционные и
+  DB-тесты (`app/tests/*`) выполняются в CI на PostgreSQL 16 с ICU `ru-RU`.
 - **Диалоги/тосты/таблицы** из старого `ui/*`, не используемые кандидатом,
   отдельными компонентами не переносились (табы рейтинга, модалка колокольчика
   и тосты реализованы по месту).
+- **Публикация и переключение:** перенос данных, legacy-ассеты и публикация
+  репозитория — по отдельной команде владельца; инфраструктура описана в
+  `docs/deploy.md` и `SECURITY.md`.

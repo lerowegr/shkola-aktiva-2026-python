@@ -90,24 +90,11 @@
   `sha_participation` используется `invite_to_participation` (тикет 15), для
   `sha_arrival` обязательны `arrivalOptions`.
 
-## Подключение роутеров
+## Подключение роутеров (выполнено)
 
-`app/main.py` в ветке тикета не менялся. Интегратору нужно добавить:
-
-```python
-from app.api.admin.broadcast import router as admin_broadcast_router
-from app.api.admin.site import router as admin_site_router
-from app.api.avatars import router as avatars_router
-from app.api.files import router as files_router
-from app.web.public_routes import router as public_routes_router
-
-app.include_router(admin_site_router)
-app.include_router(admin_broadcast_router)
-app.include_router(files_router)
-app.include_router(avatars_router)
-app.include_router(public_routes_router)
-```
-
-Маршруты не пересекаются с существующими (`/api/admin/site*`,
-`/api/admin/broadcast/*`, `/api/files/*`, `/api/avatars/*`, публичные вне
-`/api`). Схема БД и Alembic не менялись.
+Роутеры `admin_site`, `admin_broadcast`, `files`, `avatars` и
+`public_routes` подключены в `app/main.py` вместе с остальными API-роутерами
+тикетов 06–26; `public_routes_router` регистрирует `/robots.txt`,
+`/sitemap.xml`, `/llms.txt` и `/media/site/*`. Маршруты не пересекаются с
+остальными (`/api/admin/site*`, `/api/admin/broadcast/*`, `/api/files/*`,
+`/api/avatars/*`, публичные вне `/api`). Схема БД и Alembic не менялись.

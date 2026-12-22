@@ -1,0 +1,93 @@
+# Демо-копия сайта: demo.schoolofactivity.ru (/root/sha-demo).
+#
+# Тот же образ, что у боевого (IMAGE_TAG из /root/sha-site/.deployed), своя
+# база и свои файлы. Ни бота, ни worker, ни копий, ни пушей: уведомления
+# остаются в колокольчике. DEMO_MODE=true включает вход «как…» и сброс демо.
+#
+#   /root/sha-site/deploy/demo.sh up       — поднять или обновить
+#   /root/sha-site/deploy/demo.sh reset    — пересоздать демо-отбор
+#
+# Настройки — /root/sha-demo/.env.demo (chmod 600); для проверки конфигурации
+# без сервера можно переопределить DEMO_ENV_FILE абсолютным путём к
+# deploy/env.demo.example.
+
+name: sha-demo
+
+x-app-image: &app-image ghcr.io/lerowegr/shkola-aktiva-2026-python:${IMAGE_TAG:-latest}
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sha
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте пароль базы в /root/sha-demo/.env.demo}
+      POSTGRES_DB: sha
+      POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=ru-RU --encoding=UTF8 --locale=C.UTF-8"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sha -d sha"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 384m
+
+  migrate:
+    image: *app-image
+    command: ["sh", "-c", "alembic upgrade head && python -m app.cli seed"]
+    restart: "no"
+    env_file: ${DEMO_ENV_FILE:-/root/sha-demo/.env.demo}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    mem_limit: 256m
+
+  app:
+    image: *app-image
+    restart: unless-stopped
+    env_file: ${DEMO_ENV_FILE:-/root/sha-demo/.env.demo}
+    environment:
+      UPLOADS_DIR: /data/uploads
+      DEMO_MODE: "true"
+      NOTIFICATION_WORKER: "off"
+    volumes:
+      - uploads:/data/uploads
+      - /root/sha-site/legacy-public:/app/legacy-public:ro
+    networks:
+      default:
+      edge:
+        aliases: [sha-demo-app]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/session', timeout=3).status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    mem_limit: 512m
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:
+  uploads:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.204.0.0/24
+  edge:
+    name: arkadium_shared
+    external: true
