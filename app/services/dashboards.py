@@ -1366,11 +1366,13 @@ def faculty_outcomes(
     season_id: str,
     filters: Any = None,
     *,
+    faculty: str | None = None,
     course: str | None = None,
 ) -> list[dict[str, Any]]:
     mapping, _ = _as_filters(filters, None)
+    faculty = _pick(mapping, "faculty", "faculty", faculty)
     course = _pick(mapping, "course", "course", course)
-    rows = final_rows(session, season_id, course=course)
+    rows = final_rows(session, season_id, faculty=faculty, course=course)
     groups: dict[str, dict[str, Any]] = {}
     for row in rows:
         key = row["faculty"] or NO_FACULTY

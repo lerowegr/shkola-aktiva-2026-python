@@ -47,8 +47,9 @@ pytest/ruff/mypy), собранный Vite-клиент `.frontend-dist`, Alembi
    `alembic check`, `ruff check`, `ruff format --check`, `mypy app`, `pytest`,
    `python -m app.cli seed --dry-run`;
 2. **frontend** — `npm ci`, `npm run typecheck`, `npm test`, `npm run build`;
-3. **e2e** — Playwright + Chromium против стенда-превью
-   `frontend/e2e/preview_server.py` с синтетическими данными (без БД);
+3. **e2e** — Playwright + Chromium против интегрированного стенда
+   (`uvicorn` + PostgreSQL `sha_e2e` с ICU `ru-RU`, `alembic upgrade head` и
+   синтетические данные `frontend/e2e/fixtures.py`, без бота и внешних ключей);
 4. **docker** — сборка образа, проверка импорта приложения не от root,
    `docker compose config` для боевого и демо compose.
 

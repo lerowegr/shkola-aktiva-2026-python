@@ -61,13 +61,22 @@ npm run typecheck
 npm test
 npm run build
 
-# E2E (Playwright + Chromium, стенд-превью с синтетическими данными, без БД)
-uv run python frontend/e2e/preview_server.py --port 8765 &
+# E2E (Playwright + Chromium, интегрированный стенд с PostgreSQL 16 ICU ru-RU)
+createdb -h localhost -U sha --locale-provider=icu --icu-locale=ru-RU \
+  --encoding=UTF8 --template=template0 sha_test || true
+DATABASE_URL=postgresql+psycopg://sha:sha@localhost:5432/sha_test uv run alembic upgrade head
+DATABASE_URL=postgresql+psycopg://sha:sha@localhost:5432/sha_test \
+  OWNER_EMAIL=owner@e2e.test DEMO_MODE=true NOTIFICATION_WORKER=off \
+  APP_URL=http://127.0.0.1:8000 TELEGRAM_BOT_USERNAME=school_bot \
+  uv run python frontend/e2e/fixtures.py
+cd frontend && npm ci && npm run build && cd ..
+DATABASE_URL=postgresql+psycopg://sha:sha@localhost:5432/sha_test \
+  OWNER_EMAIL=owner@e2e.test DEMO_MODE=true NOTIFICATION_WORKER=off \
+  APP_URL=http://127.0.0.1:8000 TELEGRAM_BOT_USERNAME=school_bot \
+  uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 &
 cd frontend
 npx playwright install chromium   # один раз
-E2E_BASE_URL=http://127.0.0.1:8765 \
-E2E_LOGIN=candidate@demo.local E2E_PASSWORD=preview-password-2026 \
-npx playwright test
+E2E_BASE_URL=http://127.0.0.1:8000 npx playwright test
 
 # Образ и compose
 docker build -f docker/Dockerfile -t sha-platform:local .

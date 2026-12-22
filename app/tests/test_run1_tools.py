@@ -8,7 +8,7 @@ import subprocess
 import sys
 from io import BytesIO
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -341,6 +341,16 @@ def test_contract_compare_xlsx_cells_styles_and_no_pii() -> None:
     changed_sheet = contract_compare.compare_xlsx_bytes(_workbook_bytes(), _workbook_bytes(sheet_name="Другой"))
     assert changed_sheet["ok"] is False
     assert any(item["kind"] == "sheet_names" for item in changed_sheet["diffs"])
+
+    # ExcelJS пишет одну <col min..max> на группу одинаковых ширин; openpyxl
+    # хранит её под первой колонкой диапазона, но ширина относится ко всем.
+    fake_ws = SimpleNamespace(
+        column_dimensions={"B": SimpleNamespace(min=2, max=4, width=12.5)},
+    )
+    assert contract_compare._width_of(fake_ws, 2) == 12.5
+    assert contract_compare._width_of(fake_ws, 3) == 12.5
+    assert contract_compare._width_of(fake_ws, 4) == 12.5
+    assert contract_compare._width_of(fake_ws, 5) is None
 
 
 def test_contract_compare_filter_matrix() -> None:

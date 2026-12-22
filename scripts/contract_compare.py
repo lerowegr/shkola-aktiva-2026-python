@@ -322,10 +322,19 @@ def cell_style(cell: Any) -> dict[str, Any]:
 
 
 def _width_of(ws: Any, column: int) -> float | None:
-    dim = ws.column_dimensions.get(get_column_letter(column))
-    if dim is None or dim.width is None:
-        return None
-    return round(float(dim.width), 2)
+    letter = get_column_letter(column)
+    dim = ws.column_dimensions.get(letter)
+    if dim is not None and dim.width is not None:
+        return round(float(dim.width), 2)
+    # ExcelJS (старая Nuxt-версия) группирует соседние колонки одинаковой
+    # ширины в один <col min..max>; openpyxl хранит такую запись под ключом
+    # первой колонки диапазона, а не каждой колонки по отдельности.
+    for candidate in ws.column_dimensions.values():
+        minimum = getattr(candidate, "min", None)
+        maximum = getattr(candidate, "max", None)
+        if minimum is not None and maximum is not None and minimum <= column <= maximum and candidate.width is not None:
+            return round(float(candidate.width), 2)
+    return None
 
 
 def _height_of(ws: Any, row: int) -> float | None:

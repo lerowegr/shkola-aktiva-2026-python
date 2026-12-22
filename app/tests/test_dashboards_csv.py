@@ -82,7 +82,10 @@ def test_all_14_dashboard_csv_reports_smoke(db: Session) -> None:
     flow = dashboard_csv(db, season.id, "flow", now=NOW)
     assert flow is not None
     lines = flow["text"].lstrip("\ufeff").split("\r\n")
-    assert "2026-11-03;1;0;0;0" in lines
+    # Как в исходнике: milestonesByDay получает now как from, поэтому в
+    # дневные строки попадают только события текущего московского дня.
+    assert "2026-11-04;0;0;1;1" in lines
+    assert all(not line.startswith("2026-11-03") for line in lines)
     assert "Итого;1;1;1;1" in lines
 
     today = dashboard_csv(db, season.id, "today", day="2026-11-04", now=NOW)
@@ -97,4 +100,9 @@ def test_all_14_dashboard_csv_reports_smoke(db: Session) -> None:
     other = dashboard_csv(db, season.id, "seats", faculty="ЮФ", now=NOW)
     assert other is not None
     assert "Главный;1;0;1" in other["text"]
+    # CSV итогов по факультетам, как и исходник, фильтрует и по факультету.
+    faculty_csv = dashboard_csv(db, season.id, "faculty", now=NOW)
+    assert faculty_csv is not None and "МЭО;1;1;0;0;4" in faculty_csv["text"]
+    other_faculty = dashboard_csv(db, season.id, "faculty", faculty="ЮФ", now=NOW)
+    assert other_faculty is not None and "МЭО;" not in other_faculty["text"]
     assert user.id

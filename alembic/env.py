@@ -22,6 +22,21 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
+# _prisma_migrations сохраняется на восстановленной боевой базе (см. тикет 30)
+# и не является таблицей прикладной схемы: без исключения alembic check /
+# check-schema предлагали бы её удалить.
+IGNORED_TABLES = {"_prisma_migrations"}
+
+
+def include_object(
+    object: object,
+    name: str | None,
+    type_: str,
+    reflected: bool,
+    compare_to: object,
+) -> bool:
+    return not (type_ == "table" and name in IGNORED_TABLES)
+
 
 def compare_server_default(
     context: object,
@@ -61,6 +76,7 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
         compare_server_default=compare_server_default,
+        include_object=include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -77,6 +93,7 @@ def run_migrations_online() -> None:
             target_metadata=target_metadata,
             compare_type=True,
             compare_server_default=compare_server_default,
+            include_object=include_object,
         )
         with context.begin_transaction():
             context.run_migrations()
