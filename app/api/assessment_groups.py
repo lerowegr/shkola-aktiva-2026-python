@@ -12,17 +12,22 @@ from sqlalchemy.orm import Session
 
 from app.api.actions import ActionPayload, action
 from app.api.deps import require_permission, require_user
+from app.core.config import get_settings
 from app.core.errors import ForbiddenError
+from app.core.request import request_meta
 from app.core.season import require_current_season_id
 from app.core.serialization import json_ready
 from app.db.session import get_db
 from app.domain.assessment.groups import (
+    GROUP_NOTE_MAX,
+    TASK_NOTE_MAX,
     GroupError,
     delete_group,
     delete_task,
     load_notes,
     load_tasks,
     non_attendance,
+    note_access,
     place_member,
     remove_member,
     save_group,
@@ -69,12 +74,12 @@ class MemberBody(BaseModel):
 class TaskNoteBody(BaseModel):
     taskId: str = Field(min_length=1)
     applicationId: str = Field(min_length=1)
-    text: str = Field(max_length=2000)
+    text: str = Field(max_length=TASK_NOTE_MAX * 2)
 
 
 class GroupNoteBody(BaseModel):
     groupId: str = Field(min_length=1)
-    text: str = Field(max_length=4000)
+    text: str = Field(max_length=GROUP_NOTE_MAX * 2)
 
 
 class AttendBody(BaseModel):
@@ -85,7 +90,8 @@ class AttendBody(BaseModel):
 class TaskBody(BaseModel):
     id: str | None = None
     title: str = Field(max_length=200)
-    active: bool = True
+    order: int | None = Field(None, ge=0, le=1000)
+    active: bool | None = None
 
 
 @router.post("/api/staff/assessment/group")
@@ -142,12 +148,18 @@ def group_member(
 @router.get("/api/staff/assessment/notes")
 def group_notes_get(
     session: Annotated[Session, Depends(get_db)],
-    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    actor: Annotated[CurrentUser, Depends(require_user)],
     groupId: Annotated[str, Query()] = "",
 ) -> JSONResponse:
+    season_id = require_current_season_id(session)
+    access = note_access(session, actor, groupId)
+    if not access["read"]:
+        raise ForbiddenError("Эта подгруппа не ваша.")
     try:
-        data = load_notes(session, require_current_season_id(session), groupId)
+        data = load_notes(session, season_id, groupId, viewer_id=actor.id)
     except GroupError as error:
+        if error.message == "Подгруппа не найдена.":
+            return JSONResponse({"statusCode": 404, "statusMessage": "Подгруппа не найдена."}, status_code=404)
         raise ForbiddenError(error.message) from error
     return JSONResponse(json_ready(data))
 
@@ -155,31 +167,34 @@ def group_notes_get(
 @router.post("/api/staff/assessment/task-note")
 def task_note_save(
     payload: Annotated[ActionPayload[TaskNoteBody], Depends(action(TaskNoteBody))],
-    actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    actor: Annotated[CurrentUser, Depends(require_permission("applications.review"))],
 ) -> dict[str, object]:
-    try:
-        save_task_note(
-            payload.session,
-            task_id=payload.body.taskId,
-            application_id=payload.body.applicationId,
-            author_id=actor.id,
-            text=payload.body.text,
-        )
-    except GroupError as error:
-        return {"ok": False, "message": error.message}
-    return {"ok": True, "message": "Заметка сохранена."}
+    meta = request_meta(payload.request, get_settings().trusted_proxy_list)
+    return save_task_note(
+        payload.session,
+        task_id=payload.body.taskId,
+        application_id=payload.body.applicationId,
+        author_id=actor.id,
+        text=payload.body.text,
+        season_id=require_current_season_id(payload.session),
+        context={"ip": meta.ip, "userAgent": meta.user_agent},
+    )
 
 
 @router.post("/api/staff/assessment/group-note")
 def group_note_save(
     payload: Annotated[ActionPayload[GroupNoteBody], Depends(action(GroupNoteBody))],
-    actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    actor: Annotated[CurrentUser, Depends(require_permission("applications.review"))],
 ) -> dict[str, object]:
-    try:
-        save_group_note(payload.session, group_id=payload.body.groupId, author_id=actor.id, text=payload.body.text)
-    except GroupError as error:
-        return {"ok": False, "message": error.message}
-    return {"ok": True, "message": "Заметка сохранена."}
+    meta = request_meta(payload.request, get_settings().trusted_proxy_list)
+    return save_group_note(
+        payload.session,
+        group_id=payload.body.groupId,
+        author_id=actor.id,
+        text=payload.body.text,
+        season_id=require_current_season_id(payload.session),
+        context={"ip": meta.ip, "userAgent": meta.user_agent},
+    )
 
 
 @router.post("/api/staff/assessment/attend")
@@ -206,7 +221,7 @@ def assessment_non_attendance(
 @router.get("/api/admin/assessment-tasks")
 def admin_tasks_get(
     session: Annotated[Session, Depends(get_db)],
-    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    _actor: Annotated[CurrentUser, Depends(require_permission("forms.manage"))],
 ) -> JSONResponse:
     return JSONResponse(json_ready({"tasks": load_tasks(session, require_current_season_id(session), all_items=True)}))
 
@@ -214,19 +229,24 @@ def admin_tasks_get(
 @router.post("/api/admin/assessment-tasks/save")
 def admin_tasks_save(
     payload: Annotated[ActionPayload[TaskBody], Depends(action(TaskBody))],
-    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    _actor: Annotated[CurrentUser, Depends(require_permission("forms.manage"))],
 ) -> dict[str, object]:
+    created = payload.body.id is None
     try:
         task_id = save_task(payload.session, require_current_season_id(payload.session), payload.body.model_dump())
     except GroupError as error:
         return {"ok": False, "message": error.message}
-    return {"ok": True, "id": task_id, "message": "Задание сохранено."}
+    return {
+        "ok": True,
+        "id": task_id,
+        "message": "Задание добавлено." if created else "Сохранено.",
+    }
 
 
 @router.post("/api/admin/assessment-tasks/delete")
 def admin_tasks_delete(
     payload: Annotated[ActionPayload[IdBody], Depends(action(IdBody))],
-    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    _actor: Annotated[CurrentUser, Depends(require_permission("forms.manage"))],
 ) -> dict[str, object]:
     try:
         delete_task(payload.session, require_current_season_id(payload.session), payload.body.id)
@@ -239,7 +259,7 @@ def admin_tasks_delete(
 def group_card(
     group_id: str,
     session: Annotated[Session, Depends(get_db)],
-    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
 ) -> JSONResponse:
     group = session.get(AssessmentGroups, group_id)
     if group is None:
@@ -255,7 +275,7 @@ def group_card(
                 "startsAt": group.startsAt,
                 "note": group.note,
                 "sessionId": group.sessionId,
-                "notes": load_notes(session, group.seasonId, group.id),
+                "notes": load_notes(session, group.seasonId, group.id, viewer_id=actor.id),
             }
         )
     )

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from app.core.serialization import js_iso
@@ -115,15 +115,51 @@ def can_change_answer(now: datetime, *days: Any) -> bool:
     return True
 
 
+def _field(source: Any, name: str, default: Any = None) -> Any:
+    if isinstance(source, dict):
+        return source.get(name, default)
+    return getattr(source, name, default)
+
+
+def attendance_day(invite: Any, reserve_starts_at: Any) -> datetime | None:
+    """День, на который кандидат реально придёт: резерв — день резервного сбора."""
+    answer = _field(invite, "answer")
+    answer = value_of(answer) if answer is not None else None
+    reserve_queued = bool(_field(invite, "reserveQueued", False))
+    attended = bool(_field(invite, "attended", False))
+    starts = _field(invite, "sessionStartsAt")
+    if reserve_queued:
+        return as_utc(starts) if attended and starts is not None else None
+    if answer is None or answer == "CANT":
+        return as_utc(starts) if attended and starts is not None else None
+    if answer == "RESERVE":
+        if reserve_starts_at is not None:
+            return as_utc(reserve_starts_at)
+        return as_utc(starts) if attended and starts is not None else None
+    return as_utc(starts) if starts is not None else None
+
+
+def missed_assessment(invite: Any, reserve_starts_at: Any, now: datetime | None = None) -> bool:
+    """День ЦО прошёл, а отметки «пришёл» нет."""
+    if bool(_field(invite, "attended", False)):
+        return False
+    day = attendance_day(invite, reserve_starts_at)
+    current = now or datetime.now(UTC)
+    if day is None:
+        return False
+    return msk_day_key(day) < msk_day_key(current)
+
+
 def assessment_booking_issue(invite: Any, last_session_at: Any, now: datetime) -> str | None:
-    if invite is None or invite.attended or not last_session_at:
+    if invite is None or bool(_field(invite, "attended", False)) or not last_session_at:
         return None
     if msk_day_key(last_session_at) >= msk_day_key(now):
         return None
-    answer = value_of(invite.answer) if invite.answer is not None else None
+    raw_answer = _field(invite, "answer")
+    answer = value_of(raw_answer) if raw_answer is not None else None
     if answer == "CANT":
         return "declined"
-    if invite.reserveQueued:
+    if bool(_field(invite, "reserveQueued", False)):
         return "reserve_queue"
     if answer is None:
         return "not_selected"
