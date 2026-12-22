@@ -12,48 +12,49 @@ from sqlalchemy.orm import Session
 
 from app.api.actions import ActionPayload, action
 from app.api.deps import require_permission, require_user
+from app.core.audit import audit
 from app.core.config import get_settings
 from app.core.errors import ForbiddenError
 from app.core.request import request_meta
 from app.core.season import require_current_season_id
 from app.core.serialization import json_ready
 from app.db.session import get_db
+from app.domain.applications.notifications import notify_assigned
 from app.domain.assessment.groups import (
     GROUP_NOTE_MAX,
     TASK_NOTE_MAX,
     GroupError,
-    delete_group,
+    delete_group_info,
     delete_task,
     load_notes,
     load_tasks,
     non_attendance,
     note_access,
     place_member,
-    remove_member,
     save_group,
     save_group_note,
     save_task,
     save_task_note,
     set_attended,
-    set_experts,
+    set_experts_details,
 )
 from app.domain.assessment.sheet import load_sheet
 from app.domain.permissions import can
 from app.domain.users.actor import CurrentUser
-from app.models import AssessmentGroups, t_assessment_experts
+from app.models import AssessmentGroups, AssessmentMembers, Reviews, t_assessment_experts
 
 router = APIRouter()
 
 
 class GroupBody(BaseModel):
-    id: str | None = None
+    id: str | None = Field(None, min_length=1)
+    sessionId: str = Field(min_length=1)
     title: str = Field(max_length=200)
     faculty: str | None = None
     building: str | None = None
     room: str | None = None
     startsAt: str | None = None
     note: str | None = None
-    sessionId: str | None = None
 
 
 class IdBody(BaseModel):
@@ -62,11 +63,11 @@ class IdBody(BaseModel):
 
 class ExpertsBody(BaseModel):
     groupId: str = Field(min_length=1)
-    userIds: list[str] = Field(default_factory=list)
+    userIds: list[str] = Field(default_factory=list, max_length=30)
 
 
 class MemberBody(BaseModel):
-    groupId: str = Field(min_length=1)
+    groupId: str | None = Field(None, min_length=1)
     applicationId: str = Field(min_length=1)
     remove: bool = False
 
@@ -97,52 +98,157 @@ class TaskBody(BaseModel):
 @router.post("/api/staff/assessment/group")
 def group_save(
     payload: Annotated[ActionPayload[GroupBody], Depends(action(GroupBody))],
-    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
 ) -> dict[str, object]:
+    season_id = require_current_season_id(payload.session)
+    created = payload.body.id is None
+    data = payload.body.model_dump(exclude_unset=True)
     try:
-        group_id = save_group(payload.session, require_current_season_id(payload.session), payload.body.model_dump())
+        group_id = save_group(payload.session, season_id, data, actor_id=actor.id)
     except GroupError as error:
         return {"ok": False, "message": error.message}
-    return {"ok": True, "id": group_id, "message": "Подгруппа сохранена."}
+    audit(
+        payload.request,
+        payload.session,
+        actor_id=actor.id,
+        action="assessment.group.create" if created else "assessment.group.update",
+        entity_type="assessment_group",
+        entity_id=group_id,
+        meta={
+            "title": payload.body.title.strip(),
+            "sessionId": payload.body.sessionId,
+            "faculty": payload.body.faculty,
+        },
+        trusted=get_settings().trusted_proxy_list,
+    )
+    payload.session.commit()
+    return {
+        "ok": True,
+        "id": group_id,
+        "message": "Подгруппа создана." if created else "Сохранено.",
+    }
 
 
 @router.post("/api/staff/assessment/group-delete")
 def group_delete(
     payload: Annotated[ActionPayload[IdBody], Depends(action(IdBody))],
-    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
 ) -> dict[str, object]:
+    season_id = require_current_season_id(payload.session)
     try:
-        title = delete_group(payload.session, payload.body.id)
+        info = delete_group_info(payload.session, payload.body.id, season_id=season_id)
     except GroupError as error:
         return {"ok": False, "message": error.message}
-    return {"ok": True, "message": f"Подгруппа «{title}» удалена."}
+    audit(
+        payload.request,
+        payload.session,
+        actor_id=actor.id,
+        action="assessment.group.delete",
+        entity_type="assessment_group",
+        entity_id=payload.body.id,
+        meta={"title": info["title"], "members": info["members"], "kept": info["kept"]},
+        trusted=get_settings().trusted_proxy_list,
+    )
+    payload.session.commit()
+    parts = ["Подгруппа удалена."]
+    if info["members"]:
+        parts.append(f"Кандидаты ({info['members']}) — снова нераспределённые.")
+    if info["kept"]:
+        parts.append(f"Начатые оценки ({info['kept']}) сохранены.")
+    return {"ok": True, "message": " ".join(parts)}
 
 
 @router.post("/api/staff/assessment/experts")
 def group_experts(
     payload: Annotated[ActionPayload[ExpertsBody], Depends(action(ExpertsBody))],
-    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
 ) -> dict[str, object]:
+    season_id = require_current_season_id(payload.session)
     try:
-        count = set_experts(payload.session, payload.body.groupId, payload.body.userIds)
+        info = set_experts_details(
+            payload.session,
+            payload.body.groupId,
+            payload.body.userIds,
+            actor_id=actor.id,
+            season_id=season_id,
+        )
     except GroupError as error:
         return {"ok": False, "message": error.message}
-    return {"ok": True, "count": count, "message": "Эксперты сохранены."}
+    audit(
+        payload.request,
+        payload.session,
+        actor_id=actor.id,
+        action="assessment.experts",
+        entity_type="assessment_group",
+        entity_id=payload.body.groupId,
+        meta={"added": info["added"], "removed": info["removed"]},
+        trusted=get_settings().trusted_proxy_list,
+    )
+    if info["added"]:
+        rows = payload.session.execute(
+            select(Reviews.id, Reviews.reviewerId)
+            .join(AssessmentMembers, AssessmentMembers.applicationId == Reviews.applicationId)
+            .where(
+                Reviews.stageKind == "ASSESSMENT",
+                Reviews.reviewerId.in_(info["added"]),
+                AssessmentMembers.groupId == payload.body.groupId,
+            )
+        ).all()
+        seen: set[str] = set()
+        one_per_reviewer: list[str] = []
+        for review_id, reviewer_id in rows:
+            if reviewer_id in seen:
+                continue
+            seen.add(reviewer_id)
+            one_per_reviewer.append(review_id)
+        notify_assigned(payload.session, one_per_reviewer, "ASSESSMENT")
+    payload.session.commit()
+    return {
+        "ok": True,
+        "count": info["count"],
+        "message": "Эксперты сохранены.",
+    }
 
 
 @router.post("/api/staff/assessment/member")
 def group_member(
     payload: Annotated[ActionPayload[MemberBody], Depends(action(MemberBody))],
-    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
 ) -> dict[str, object]:
+    season_id = require_current_season_id(payload.session)
+    group_id = None if payload.body.remove else payload.body.groupId
     try:
-        if payload.body.remove:
-            remove_member(payload.session, payload.body.groupId, payload.body.applicationId)
-        else:
-            place_member(payload.session, payload.body.groupId, payload.body.applicationId)
+        result = place_member(
+            payload.session,
+            season_id,
+            payload.body.applicationId,
+            group_id,
+            actor.id,
+        )
     except GroupError as error:
         return {"ok": False, "message": error.message}
-    return {"ok": True, "message": "Участник обновлён."}
+    audit(
+        payload.request,
+        payload.session,
+        actor_id=actor.id,
+        action="assessment.member",
+        entity_type="application",
+        entity_id=payload.body.applicationId,
+        meta={
+            "from": result["from"],
+            "to": result["to"],
+            "keptReviews": result["kept"],
+        },
+        trusted=get_settings().trusted_proxy_list,
+    )
+    payload.session.commit()
+    if not result["to"]:
+        message = "Кандидат убран из групп."
+    elif int(result["kept"]) > 0:
+        message = f"Перенесли в «{result['to']}». Начатые оценки прежних экспертов сохранены."
+    else:
+        message = f"Кандидат в группе «{result['to']}»."
+    return {"ok": True, "message": message}
 
 
 @router.get("/api/staff/assessment/notes")
@@ -200,12 +306,29 @@ def group_note_save(
 @router.post("/api/staff/assessment/attend")
 def assessment_attend(
     payload: Annotated[ActionPayload[AttendBody], Depends(action(AttendBody))],
-    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
 ) -> dict[str, object]:
+    season_id = require_current_season_id(payload.session)
     try:
-        set_attended(payload.session, payload.body.applicationId, payload.body.attended)
+        set_attended(
+            payload.session,
+            season_id,
+            payload.body.applicationId,
+            payload.body.attended,
+        )
     except GroupError as error:
         return {"ok": False, "message": error.message}
+    audit(
+        payload.request,
+        payload.session,
+        actor_id=actor.id,
+        action="assessment.attend",
+        entity_type="application",
+        entity_id=payload.body.applicationId,
+        meta={"attended": payload.body.attended},
+        trusted=get_settings().trusted_proxy_list,
+    )
+    payload.session.commit()
     return {"ok": True, "message": "Явка сохранена."}
 
 
@@ -229,13 +352,29 @@ def admin_tasks_get(
 @router.post("/api/admin/assessment-tasks/save")
 def admin_tasks_save(
     payload: Annotated[ActionPayload[TaskBody], Depends(action(TaskBody))],
-    _actor: Annotated[CurrentUser, Depends(require_permission("forms.manage"))],
+    actor: Annotated[CurrentUser, Depends(require_permission("forms.manage"))],
 ) -> dict[str, object]:
+    season_id = require_current_season_id(payload.session)
     created = payload.body.id is None
     try:
-        task_id = save_task(payload.session, require_current_season_id(payload.session), payload.body.model_dump())
+        task_id = save_task(payload.session, season_id, payload.body.model_dump())
     except GroupError as error:
         return {"ok": False, "message": error.message}
+    audit(
+        payload.request,
+        payload.session,
+        actor_id=actor.id,
+        action="assessment.task.create" if created else "assessment.task.update",
+        entity_type="assessment_task",
+        entity_id=task_id,
+        meta={
+            "title": payload.body.title.strip(),
+            "order": payload.body.order,
+            "active": payload.body.active,
+        },
+        trusted=get_settings().trusted_proxy_list,
+    )
+    payload.session.commit()
     return {
         "ok": True,
         "id": task_id,
@@ -246,12 +385,23 @@ def admin_tasks_save(
 @router.post("/api/admin/assessment-tasks/delete")
 def admin_tasks_delete(
     payload: Annotated[ActionPayload[IdBody], Depends(action(IdBody))],
-    _actor: Annotated[CurrentUser, Depends(require_permission("forms.manage"))],
+    actor: Annotated[CurrentUser, Depends(require_permission("forms.manage"))],
 ) -> dict[str, object]:
     try:
-        delete_task(payload.session, require_current_season_id(payload.session), payload.body.id)
+        title = delete_task(payload.session, require_current_season_id(payload.session), payload.body.id)
     except GroupError as error:
         return {"ok": False, "message": error.message}
+    audit(
+        payload.request,
+        payload.session,
+        actor_id=actor.id,
+        action="assessment.task.delete",
+        entity_type="assessment_task",
+        entity_id=payload.body.id,
+        meta={"title": title},
+        trusted=get_settings().trusted_proxy_list,
+    )
+    payload.session.commit()
     return {"ok": True, "message": "Задание удалено."}
 
 
