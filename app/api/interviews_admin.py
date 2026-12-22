@@ -6,7 +6,7 @@ import re
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 from sqlalchemy import func, select
@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.api.actions import ActionPayload, action
 from app.api.deps import require_permission, require_signed_in
-from app.core.audit import audit, write_audit
+from app.core.audit import audit
 from app.core.config import get_settings
 from app.core.errors import ForbiddenError
 from app.core.season import require_current_season_id
@@ -220,18 +220,21 @@ def interviews_booking(
 
 @router.get("/api/staff/interviews/export")
 def interviews_export(
+    request: Request,
     session: Annotated[Session, Depends(get_db)],
     actor: Annotated[CurrentUser, Depends(require_permission("interviews.manage"))],
 ) -> Response:
     season_id = require_current_season_id(session)
     file = admin.interview_export(session, season_id)
-    write_audit(
+    audit(
+        request,
         session,
         actor_id=actor.id,
         action="interview.export",
         entity_type="season",
         entity_id=season_id,
         meta={"days": file["days"], "slots": file["slots"]},
+        trusted=get_settings().trusted_proxy_list,
     )
     session.commit()
     return Response(
