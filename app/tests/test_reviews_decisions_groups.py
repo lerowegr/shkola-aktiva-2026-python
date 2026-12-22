@@ -314,7 +314,21 @@ def test_groups_notes_and_attendance(db: Session) -> None:
     assert group is not None and group.title == "Группа 1"
 
     assert set_experts(db, group_id, [master.id]) == 1
+    invite = AssessmentInvites(
+        id=new_cuid(),
+        sessionId=slot.id,
+        applicationId=application.id,
+        invitedAt=utcnow(),
+        answer="GOING",
+    )
+    db.add(invite)
+    db.flush()
+    assert non_attendance(db, season.id)[0]["applicationId"] == application.id
     place_member(db, group_id, application.id)
+    db.expire_all()
+    stored_invite = db.get(AssessmentInvites, invite.id)
+    assert stored_invite is not None and stored_invite.attended is True
+    assert non_attendance(db, season.id) == []
     skill_id = save_task(db, season.id, {"title": "Представление"})
     save_task_note(db, task_id=skill_id, application_id=application.id, author_id=master.id, text="Ярко")
     save_group_note(db, group_id=group_id, author_id=master.id, text="Слаженно")
@@ -322,18 +336,16 @@ def test_groups_notes_and_attendance(db: Session) -> None:
     assert notes["tasks"][0]["title"] == "Представление"
     assert notes["taskNotes"][0]["text"] == "Ярко" and notes["groupNotes"][0]["text"] == "Слаженно"
 
-    invite = AssessmentInvites(id=new_cuid(), sessionId=slot.id, applicationId=application.id, invitedAt=utcnow())
-    db.add(invite)
-    db.flush()
+    set_attended(db, application.id, False)
     assert non_attendance(db, season.id)[0]["applicationId"] == application.id
-    set_attended(db, application.id, True)
+    set_attended(db, season.id, application.id, True)
     assert non_attendance(db, season.id) == []
     assert delete_group(db, group_id) == "Группа 1"
     assert db.get(AssessmentGroups, group_id) is None
 
 
 def test_groups_api(db: Session) -> None:
-    make_season(db)
+    season = make_season(db)
     owner = Users(
         id=new_cuid(),
         email=f"{new_cuid()}@example.com",
@@ -345,17 +357,36 @@ def test_groups_api(db: Session) -> None:
     )
     db.add(owner)
     db.flush()
+    master = make_master(db, "Мастер")
+    slot = AssessmentSessions(
+        id=new_cuid(),
+        seasonId=season.id,
+        title="Сбор",
+        startsAt=utcnow() + timedelta(days=1),
+        faculties=["ЮФ"],
+        capacity=10,
+        reserve=False,
+        createdAt=utcnow(),
+        updatedAt=utcnow(),
+    )
+    db.add(slot)
+    db.flush()
     client = client_as(db, owner)
-    created = client.post("/api/staff/assessment/group", json={"title": "Группа API", "faculty": "ЮФ"})
+    created = client.post(
+        "/api/staff/assessment/group",
+        json={"title": "Группа API", "faculty": "ЮФ", "sessionId": slot.id},
+    )
     assert created.json()["ok"]
     group_id = created.json()["id"]
+    assert set_experts(db, group_id, [master.id]) == 1
     tasks = client.get("/api/admin/assessment-tasks")
     assert tasks.status_code == 200
     saved = client.post("/api/admin/assessment-tasks/save", json={"title": "Задание API"})
     assert saved.json()["ok"]
     notes = client.get("/api/staff/assessment/notes", params={"groupId": group_id})
     assert notes.status_code == 200 and notes.json()["tasks"][0]["title"] == "Задание API"
-    saved_note = client.post("/api/staff/assessment/group-note", json={"groupId": group_id, "text": "Фон"})
+    master_client = client_as(db, master)
+    saved_note = master_client.post("/api/staff/assessment/group-note", json={"groupId": group_id, "text": "Фон"})
     assert saved_note.json()["ok"]
     deleted = client.post("/api/staff/assessment/group-delete", json={"id": group_id})
     assert deleted.json()["ok"]

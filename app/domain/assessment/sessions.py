@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.ids import new_cuid
 from app.core.time import as_utc, msk_day_key, msk_format, utcnow
 from app.domain.assessment.capacity import lock_assessment_capacity, used_assessment_places
+from app.domain.assessment.groups import place_member
 from app.domain.assessment.rules import (
     as_naive,
     day_of,
@@ -54,6 +56,7 @@ TITLE_MAX = 80
 FIELD_MAX = 120
 NOTE_MAX = 500
 REMIND_EVERY = timedelta(hours=1)
+logger = logging.getLogger("sha.assessment")
 
 
 @dataclass(frozen=True)
@@ -189,15 +192,20 @@ def save_session(session: Session, season_id: str, data: dict[str, Any]) -> Resu
         return Result(False, "Назовите сбор — например, «Понедельник: СНиМК и МЭО».")
     if len(title) > TITLE_MAX:
         return Result(False, f"Название — до {TITLE_MAX} знаков.")
-    building = str(data.get("building") or "").strip()
-    room = str(data.get("room") or "").strip()
-    note = str(data.get("note") or "").strip()
-    if len(building) > FIELD_MAX or len(room) > FIELD_MAX:
+    raw_building = str(data.get("building") or "")
+    raw_room = str(data.get("room") or "")
+    raw_note = str(data.get("note") or "")
+    if len(raw_building) > FIELD_MAX or len(raw_room) > FIELD_MAX:
         return Result(False, f"Корпус и аудитория — до {FIELD_MAX} знаков.")
-    if len(note) > NOTE_MAX:
+    if len(raw_note) > NOTE_MAX:
         return Result(False, f"Заметка — до {NOTE_MAX} знаков.")
+    building = raw_building.strip()
+    room = raw_room.strip()
+    note = raw_note.strip()
     capacity_input = data.get("capacity")
-    if capacity_input is not None and (not isinstance(capacity_input, int) or not (1 <= capacity_input <= 10_000)):
+    if capacity_input is not None and (
+        isinstance(capacity_input, bool) or not isinstance(capacity_input, int) or not (1 <= capacity_input <= 10_000)
+    ):
         return Result(False, "Лимит приглашений — целое число от 1 до 10 000.")
     try:
         starts_at = as_naive(data.get("startsAt"))
@@ -222,7 +230,7 @@ def save_session(session: Session, season_id: str, data: dict[str, Any]) -> Resu
             )
             .limit(1)
         ).scalar_one_or_none()
-        if other is not None and msk_day_key(_slot_starts(other)) != msk_day_key(starts_at):
+        if other is not None and msk_day_key(as_naive(other.startsAt)) != msk_day_key(starts_at):
             session.commit()
             return Result(False, f"Резервный день уже есть — «{other.title}». Добавляйте времена в тот же день.")
 
@@ -257,6 +265,31 @@ def save_session(session: Session, season_id: str, data: dict[str, Any]) -> Resu
         return Result(True, data={"id": found.id, "created": False})
 
     capacity = capacity_input if capacity_input is not None else 50
+    if reserve:
+        has_reserve = session.execute(
+            select(AssessmentSessions.id)
+            .where(AssessmentSessions.seasonId == season_id, AssessmentSessions.reserve.is_(True))
+            .limit(1)
+        ).scalar_one_or_none()
+        if has_reserve is None:
+            moved = int(
+                session.execute(
+                    select(func.count())
+                    .select_from(AssessmentInvites)
+                    .join(AssessmentSessions, AssessmentSessions.id == AssessmentInvites.sessionId)
+                    .where(
+                        AssessmentSessions.seasonId == season_id,
+                        AssessmentInvites.answer == "RESERVE",
+                        AssessmentInvites.reserveQueued.is_(False),
+                    )
+                ).scalar_one()
+            )
+            if capacity < moved:
+                session.commit()
+                return Result(
+                    False,
+                    f"В резервный день уже перешли {moved}. Лимит нельзя установить ниже этого числа.",
+                )
     row = AssessmentSessions(
         id=new_cuid(),
         seasonId=season_id,
@@ -395,7 +428,7 @@ def invite_session(
         )
         session.add(invite)
         created.append(invite)
-    if slot.invited is None:
+    if slot.invitedAt is None or read_place(slot.invited) is None:
         slot.invited = place
         slot.invitedAt = now
     session.commit()
@@ -406,6 +439,15 @@ def invite_session(
 
 def auto_invite(session: Session, application_id: str, now: datetime | None = None) -> bool:
     """Поздняя анкета занимает ближайшее открытое время уже начавшегося дня факультета."""
+    try:
+        return _auto_invite(session, application_id, now)
+    except Exception:
+        session.rollback()
+        logger.exception("Не удалось автоматически пригласить на центр оценки")
+        return False
+
+
+def _auto_invite(session: Session, application_id: str, now: datetime | None = None) -> bool:
     now = now or utcnow()
     season = session.execute(select(Seasons).where(Seasons.isCurrent.is_(True)).limit(1)).scalar_one_or_none()
     if season is None:
@@ -435,18 +477,22 @@ def auto_invite(session: Session, application_id: str, now: datetime | None = No
     )
     eligible = [slot for slot in sessions if invites_faculty(slot, user.faculty)]
     started_days = {msk_day_key(_slot_starts(slot)) for slot in eligible if slot.invitedAt is not None}
-    chosen = next(
-        (
-            slot
-            for slot in eligible
-            if _slot_starts(slot) - now >= timedelta(hours=2) and msk_day_key(_slot_starts(slot)) in started_days
-        ),
-        None,
-    )
+    chosen: AssessmentSessions | None = None
+    place: dict[str, str | None] = {}
+    for slot in eligible:
+        if _slot_starts(slot) - now < timedelta(hours=2):
+            continue
+        if msk_day_key(_slot_starts(slot)) not in started_days:
+            continue
+        candidate_place = read_place(slot.invited) or _slot_place(slot)
+        if place_problem(candidate_place) is not None:
+            continue
+        chosen = slot
+        place = candidate_place
+        break
     if chosen is None:
         session.commit()
         return False
-    place = _slot_place(chosen)
     invite = AssessmentInvites(
         id=new_cuid(),
         sessionId=chosen.id,
@@ -459,6 +505,9 @@ def auto_invite(session: Session, application_id: str, now: datetime | None = No
         invitedFaculty=user.faculty,
     )
     session.add(invite)
+    if chosen.invitedAt is None or read_place(chosen.invited) is None:
+        chosen.invited = place
+        chosen.invitedAt = now
     session.commit()
     _notify_invites(session, [invite], place, _reserve_of(session, season.id), chosen.id)
     return True
@@ -489,11 +538,12 @@ def invite_reserve_queue(session: Session, season_id: str, now: datetime | None 
         select(AssessmentInvites, Applications, Users)
         .join(Applications, Applications.id == AssessmentInvites.applicationId)
         .join(Users, Users.id == Applications.userId)
+        .join(AssessmentSessions, AssessmentSessions.id == AssessmentInvites.sessionId)
         .where(
             AssessmentInvites.answer == "RESERVE",
             AssessmentInvites.reserveQueued.is_(True),
             AssessmentInvites.reserveOffered.is_(False),
-            Applications.seasonId == season_id,
+            AssessmentSessions.seasonId == season_id,
             Applications.status == "SUBMITTED",
             Users.status == Userstatus.ACTIVE,
         )
@@ -1149,9 +1199,12 @@ def _attendees_of(
     query = (
         select(AssessmentInvites, Applications)
         .join(Applications, Applications.id == AssessmentInvites.applicationId)
-        .where(Applications.seasonId == season_id)
+        .join(AssessmentSessions, AssessmentSessions.id == AssessmentInvites.sessionId)
+        .where(AssessmentSessions.seasonId == season_id)
     )
-    if not slot.reserve:
+    if slot.reserve:
+        query = query.where(or_(AssessmentInvites.sessionId == slot.id, AssessmentInvites.answer == "RESERVE"))
+    else:
         query = query.where(AssessmentInvites.sessionId == slot.id)
     rows = session.execute(query).all()
     return [(inv, app) for inv, app in rows if day_of(_DayView(inv), reserve_id) == slot.id]
@@ -1258,23 +1311,7 @@ def move_candidate(
     ).scalar_one_or_none()
     from_group = bool(group_session and (kind != "session" or group_session != (slot.id if slot else None)))
     if from_group:
-        session.execute(delete(AssessmentMembers).where(AssessmentMembers.applicationId == application_id))
-        blank_ids = list(
-            session.execute(
-                select(Reviews.id).where(
-                    Reviews.applicationId == application_id,
-                    Reviews.stageKind == "ASSESSMENT",
-                    ~Reviews.review_scores.any(),
-                    ~Reviews.review_markers.any(),
-                    (Reviews.comment.is_(None)) | (Reviews.comment == ""),
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if blank_ids:
-            session.execute(delete(Reviews).where(Reviews.id.in_(blank_ids)))
-        session.commit()
+        place_member(session, season_id, application_id, None, actor_id)
 
     if slot is not None:
         label = f"{slot.title} ({_when(slot.startsAt)})"
