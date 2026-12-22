@@ -1,5 +1,3 @@
-# ruff: noqa
-# mypy: ignore-errors
 """Администрирование собеседований: импорт, пересчёт, слоты, запись, резерв и экспорт."""
 
 from __future__ import annotations
@@ -156,7 +154,6 @@ def reflow_schedule(
     if not wanted or any(slot["startsAt"] <= now for slot in wanted):
         return {"ok": False, "message": "Проверьте будущие интервалы: слотов нет или время уже прошло."}
     _lock(session)
-    masters = sorted({slot["interviewerId"] for slot in wanted})
     scope = {(row["interviewerId"], row["date"]) for row in rows}
     existing = list(
         session.execute(
@@ -167,16 +164,16 @@ def reflow_schedule(
         .scalars()
         .all()
     )
-    scoped = []
-    for slot in existing:
+    scoped: list[tuple[InterviewSlots, list[str]]] = []
+    for existing_slot in existing:
         interviewers = [
             item.userId
-            for item in session.execute(select(SlotInterviewers).where(SlotInterviewers.slotId == slot.id))
+            for item in session.execute(select(SlotInterviewers).where(SlotInterviewers.slotId == existing_slot.id))
             .scalars()
             .all()
         ]
-        if any((uid, msk_format(slot.startsAt, "yyyy-MM-dd")) in scope for uid in interviewers):
-            scoped.append((slot, interviewers))
+        if any((uid, msk_format(existing_slot.startsAt, "yyyy-MM-dd")) in scope for uid in interviewers):
+            scoped.append((existing_slot, interviewers))
     digest_source = json.dumps(
         {
             "wanted": [
@@ -196,38 +193,44 @@ def reflow_schedule(
 
     used: set[str] = set()
     targets: list[dict[str, Any]] = []
-    for slot in wanted:
-        old = next(
+    for wanted_slot in wanted:
+        matched = next(
             (
-                (s, _)
-                for s, _ in scoped
-                if s.id not in used
-                and s.startsAt == slot["startsAt"]
-                and s.endsAt == slot["endsAt"]
-                and s.location == slot["location"]
+                (candidate_slot, _)
+                for candidate_slot, _ in scoped
+                if candidate_slot.id not in used
+                and candidate_slot.startsAt == wanted_slot["startsAt"]
+                and candidate_slot.endsAt == wanted_slot["endsAt"]
+                and candidate_slot.location == wanted_slot["location"]
             ),
             None,
         )
-        if old is not None:
-            used.add(old[0].id)
-        targets.append({**slot, "id": old[0].id if old else _next_slot_id(), "create": old is None})
+        if matched is not None:
+            used.add(matched[0].id)
+        targets.append(
+            {
+                **wanted_slot,
+                "id": matched[0].id if matched else _next_slot_id(),
+                "create": matched is None,
+            }
+        )
 
     groups: dict[tuple[str, str, str], list[tuple[InterviewSlots, int]]] = {}
-    for slot, interviewers in scoped:
+    for scoped_slot, interviewers in scoped:
         if not interviewers:
             continue
         bookings = list(
             session.execute(
                 select(InterviewBookings).where(
-                    InterviewBookings.slotId == slot.id, InterviewBookings.cancelledAt.is_(None)
+                    InterviewBookings.slotId == scoped_slot.id, InterviewBookings.cancelledAt.is_(None)
                 )
             )
             .scalars()
             .all()
         )
         if bookings:
-            key = (interviewers[0], msk_format(slot.startsAt, "yyyy-MM-dd"), slot.location)
-            groups.setdefault(key, []).append((slot, len(bookings)))
+            key = (interviewers[0], msk_format(scoped_slot.startsAt, "yyyy-MM-dd"), scoped_slot.location)
+            groups.setdefault(key, []).append((scoped_slot, len(bookings)))
 
     moves: list[dict[str, Any]] = []
     for (master, day, location), olds in groups.items():
@@ -239,21 +242,23 @@ def reflow_schedule(
             session.commit()
             return {
                 "ok": False,
-                "message": f"В корпусе «{location}» на {day} недостаточно новых слотов для уже записанных. Ничего не изменено.",
+                "message": (
+                    f"В корпусе «{location}» на {day} недостаточно новых слотов для уже записанных. Ничего не изменено."
+                ),
             }
-        for index, (old, _count) in enumerate(sorted(olds, key=lambda item: item[0].startsAt)):
+        for index, (old_slot, _count) in enumerate(sorted(olds, key=lambda item: item[0].startsAt)):
             booking = (
                 session.execute(
                     select(InterviewBookings).where(
-                        InterviewBookings.slotId == old.id, InterviewBookings.cancelledAt.is_(None)
+                        InterviewBookings.slotId == old_slot.id, InterviewBookings.cancelledAt.is_(None)
                     )
                 )
                 .scalars()
                 .first()
             )
             target = options[index]
-            if booking is not None and old.id != target["id"]:
-                moves.append({"booking": booking, "from": old, "to": target})
+            if booking is not None and old_slot.id != target["id"]:
+                moves.append({"booking": booking, "from": old_slot, "to": target})
 
     removed = [slot for slot, _ in scoped if slot.id not in used]
     created = [t for t in targets if t["create"]]
@@ -269,8 +274,8 @@ def reflow_schedule(
     if not preview:
         for move in moves:
             move["booking"].cancelledAt = now
-        for slot in removed:
-            slot.archivedAt = now
+        for removed_slot in removed:
+            removed_slot.archivedAt = now
         for target in created:
             row = InterviewSlots(
                 id=target["id"],
@@ -308,7 +313,12 @@ def reflow_schedule(
                     user_id=application_user_id(session, move["booking"].applicationId),
                     category="SELECTION",
                     title="Изменилось время собеседования",
-                    body=f"Добавили перерывы между встречами. Ваша запись перенесена с {msk_format(move['from'].startsAt, 'd MMMM, HH:mm')} на {msk_format(move['to']['startsAt'], 'd MMMM, HH:mm')} (МСК). Лимит самостоятельной перезаписи не изменился.",
+                    body=(
+                        "Добавили перерывы между встречами. Ваша запись перенесена с "
+                        f"{msk_format(move['from'].startsAt, 'd MMMM, HH:mm')} на "
+                        f"{msk_format(move['to']['startsAt'], 'd MMMM, HH:mm')} (МСК). "
+                        "Лимит самостоятельной перезаписи не изменился."
+                    ),
                     url="/cabinet/interview",
                     key=f"interview-reflow:{move['booking'].id}",
                 )
@@ -320,7 +330,11 @@ def reflow_schedule(
         "ok": True,
         "version": digest,
         **counts,
-        "message": f"{'Проверено' if preview else 'Сохранено'} слотов: {counts['total']}. Новых: {counts['created']}, снято: {counts['archived']}, переносов: {counts['moved']}. Максимальный сдвиг: {counts['maxShiftMinutes']} мин.",
+        "message": (
+            f"{'Проверено' if preview else 'Сохранено'} слотов: {counts['total']}. "
+            f"Новых: {counts['created']}, снято: {counts['archived']}, переносов: {counts['moved']}. "
+            f"Максимальный сдвиг: {counts['maxShiftMinutes']} мин."
+        ),
     }
 
 
