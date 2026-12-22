@@ -95,6 +95,24 @@ jobs:
     name: E2E (Playwright, Chromium)
     needs: frontend
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sha
+          POSTGRES_PASSWORD: sha
+          POSTGRES_DB: sha
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sha" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://sha:sha@localhost:5432/sha_e2e
+      TEST_DATABASE_URL: postgresql+psycopg://sha:sha@localhost:5432/sha_e2e
+      OWNER_EMAIL: owner@e2e.test
+      APP_URL: http://127.0.0.1:8000
+      DEMO_MODE: "true"
+      NOTIFICATION_WORKER: "off"
+      TELEGRAM_BOT_USERNAME: school_bot
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -112,30 +130,39 @@ jobs:
         with:
           name: frontend-dist
           path: .frontend-dist
-      - name: Python-зависимости для стенда-превью
-        run: uv sync --frozen --no-dev
+      - name: Тестовая база с русской сортировкой
+        run: >-
+          docker exec ${{ job.services.postgres.id }}
+          createdb -U sha --locale-provider=icu --icu-locale=ru-RU --template=template0 sha_e2e
+      - name: Python-зависимости
+        run: uv sync --frozen
+      - name: Схема и синтетические фикстуры E2E
+        run: |
+          uv run alembic upgrade head
+          uv run python frontend/e2e/fixtures.py
       - name: Зависимости Playwright
         run: npm ci
         working-directory: frontend
       - name: Установить Chromium
         run: npx playwright install --with-deps chromium
         working-directory: frontend
-      - name: Запустить стенд-превью (синтетические данные, без БД)
+      - name: Запустить приложение (интегрированный стенд)
         run: |
-          uv run python frontend/e2e/preview_server.py --port 8765 > /tmp/preview.log 2>&1 &
-          for _ in $(seq 1 40); do
-            if curl -fsS http://127.0.0.1:8765/login >/dev/null 2>&1; then exit 0; fi
+          uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/server.log 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/api/session >/dev/null 2>&1; then exit 0; fi
             sleep 0.5
           done
-          cat /tmp/preview.log
+          cat /tmp/server.log
           exit 1
       - name: Playwright
         working-directory: frontend
         env:
-          E2E_BASE_URL: http://127.0.0.1:8765
-          E2E_LOGIN: candidate@demo.local
-          E2E_PASSWORD: preview-password-2026
+          E2E_BASE_URL: http://127.0.0.1:8000
         run: npx playwright test
+      - name: Лог сервера при падении
+        if: failure()
+        run: cat /tmp/server.log || true
       - name: Следы упавших тестов
         if: failure()
         uses: actions/upload-artifact@v4

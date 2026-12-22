@@ -165,6 +165,7 @@ def candidate_export_file(
             )
             .join(Users, Users.id == Reviews.reviewerId)
             .where(Reviews.applicationId.in_(app_ids))
+            .order_by(Reviews.id.asc())
         ).all()
         for review in reviews:
             reviews_by_app[review.applicationId].append(review)
@@ -180,12 +181,14 @@ def candidate_export_file(
                 )
                 .join(Criteria, Criteria.id == ReviewScores.criterionId)
                 .where(ReviewScores.reviewId.in_(review_ids))
+                .order_by(ReviewScores.id.asc())
             ).all():
                 scores_by_review[score_row.reviewId].append(score_row)
             for marker_row in session.execute(
                 select(ReviewMarkers.reviewId, ReviewMarkers.note, Markers.title)
                 .join(Markers, Markers.id == ReviewMarkers.markerId)
                 .where(ReviewMarkers.reviewId.in_(review_ids))
+                .order_by(ReviewMarkers.id.asc())
             ).all():
                 markers_by_review[marker_row.reviewId].append(marker_row)
 

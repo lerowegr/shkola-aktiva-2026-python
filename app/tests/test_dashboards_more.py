@@ -247,6 +247,8 @@ def test_final_scores_and_faculty_outcomes(db: Session) -> None:
     assert meo["accepted"] == 1
     assert meo["meanFinal"] == 8
     assert meo["pending"] == 0
+    assert [row["faculty"] for row in dash.faculty_outcomes(db, season.id, faculty="МЭО")] == ["МЭО"]
+    assert [row["faculty"] for row in dash.faculty_outcomes(db, season.id, faculty="ЮФ")] == ["ЮФ"]
 
 
 def test_deliveries_and_engagement(db: Session) -> None:

@@ -69,6 +69,9 @@ def _milestones(
     season_id: str,
     filters: dict[str, str],
     now: datetime,
+    *,
+    from_: datetime | None = None,
+    to: datetime | None = None,
 ) -> dict[str, Any]:
     return dash.milestones_by_day(
         session,
@@ -76,14 +79,17 @@ def _milestones(
         faculty=filters.get("faculty", ""),
         course=filters.get("course", ""),
         building="",
-        from_=now - timedelta(days=30),
-        to=now,
+        from_=from_ if from_ is not None else now - timedelta(days=30),
+        to=to if to is not None else now,
         now=now,
     )
 
 
 def _flow(session: Session, season_id: str, filters: dict[str, str], now: datetime) -> list[list[Any]]:
-    report = _milestones(session, season_id, filters, now)
+    # В исходнике вызов milestonesByDay(seasonId, filters, now) передаёт now
+    # третьим аргументом from, поэтому в CSV попадают только события текущего
+    # московского дня (итоги при этом считаются по всем заявкам сезона).
+    report = _milestones(session, season_id, filters, now, from_=now, to=now)
     return [
         ["День", "Отправили анкету", "Пришли на ЦО", "Собеседования", "Приняты"],
         *[
@@ -258,7 +264,12 @@ def _final(session: Session, season_id: str, filters: dict[str, str], now: datet
 
 
 def _faculty(session: Session, season_id: str, filters: dict[str, str], now: datetime) -> list[list[Any]]:
-    rows = dash.faculty_outcomes(session, season_id, course=filters.get("course", ""))
+    rows = dash.faculty_outcomes(
+        session,
+        season_id,
+        faculty=filters.get("faculty", ""),
+        course=filters.get("course", ""),
+    )
     return [
         ["Факультет", "Отправили анкету", "Прошли", "Не прошли", "Ждут итогов", "Средний итог"],
         *[
