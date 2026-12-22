@@ -83,7 +83,8 @@ npx lighthouse http://127.0.0.1:8017/ \
 
 - Playwright: **111 passed** (0 failed, 0 skipped) по всем проектам.
 - Backend: `ruff check .`, `ruff format --check .`, `mypy app` — чисто;
-  полный `pytest` на отдельной тестовой БД `sha_run1_g_test` — 447 passed, 2 skipped.
+  полный `pytest` на отдельной тестовой БД — 466 passed, 2 skipped
+  (после исправлений независимого аудита; см. `docs/migration/run1-qa-report.md`, раздел 2а).
 - Frontend: `npm run typecheck`, `npm test`, `npm run build` — успешно.
 - axe: 0 critical/serious на публичных страницах, в кабинете кандидата,
   кабинете организатора и админке.
