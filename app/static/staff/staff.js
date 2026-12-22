@@ -631,7 +631,7 @@ function initChart(wrap) {
 /* ── Опросы заметок, переписки и дашборда ─────────────────────────────── */
 
 function initPolls(root = document) {
-  root.querySelectorAll("[data-poll-notes][data-poll-bound!='1']").forEach((el) => {
+  root.querySelectorAll("[data-poll-notes]:not([data-poll-bound='1'])").forEach((el) => {
     el.dataset.pollBound = "1";
     const groupId = el.dataset.pollNotes;
     setInterval(async () => {
@@ -641,7 +641,7 @@ function initPolls(root = document) {
       applyNotes(el, result.data);
     }, 2000);
   });
-  root.querySelectorAll("[data-poll-guide][data-poll-bound!='1']").forEach((el) => {
+  root.querySelectorAll("[data-poll-guide]:not([data-poll-bound='1'])").forEach((el) => {
     el.dataset.pollBound = "1";
     const applicationId = el.dataset.pollGuide;
     setInterval(async () => {
@@ -651,7 +651,7 @@ function initPolls(root = document) {
       applyGuideNotes(el, result.data);
     }, 2000);
   });
-  root.querySelectorAll("[data-poll-thread][data-thread-id][data-poll-bound!='1']").forEach((el) => {
+  root.querySelectorAll("[data-poll-thread][data-thread-id]:not([data-poll-bound='1'])").forEach((el) => {
     el.dataset.pollBound = "1";
     const threadId = el.dataset.pollThread || el.dataset.threadId;
     const refreshThread = async () => {
@@ -663,7 +663,7 @@ function initPolls(root = document) {
     if (el.dataset.threadInitialize === "1") void refreshThread();
     setInterval(refreshThread, 10000);
   });
-  root.querySelectorAll("[data-autorefresh][data-poll-bound!='1']").forEach((el) => {
+  root.querySelectorAll("[data-autorefresh]:not([data-poll-bound='1'])").forEach((el) => {
     el.dataset.pollBound = "1";
     const seconds = Number(el.dataset.autorefresh) || 30;
     setInterval(async () => {

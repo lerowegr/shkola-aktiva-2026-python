@@ -14,6 +14,7 @@ const PAGES: [string, string | RegExp][] = [
   ["/cabinet/rating", "Рейтинг"],
   ["/cabinet/daily", "Задание дня"],
   ["/cabinet/games", "Мини-игры"],
+  ["/cabinet/welcome", "Давай познакомимся"],
 ];
 
 test.describe("Кабинет кандидата: основные сценарии", () => {
@@ -27,9 +28,7 @@ test.describe("Кабинет кандидата: основные сценар�
     requireLogin();
     await page.setViewportSize({ width: 375, height: 812 });
     await loginAsCandidate(page);
-    if (!page.url().includes("/cabinet") || page.url().includes("/welcome")) {
-      test.skip(true, "Кандидат ещё не прошёл знакомство — сначала welcome.spec.ts");
-    }
+    expect(page.url()).toMatch(/\/cabinet(\/|$|\?)/);
     for (const [path, heading] of PAGES) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 }).first()).toContainText(heading, { timeout: 10_000 });
@@ -41,10 +40,7 @@ test.describe("Кабинет кандидата: основные сценар�
     requireLogin();
     await loginAsCandidate(page);
     await page.goto("/cabinet/application");
-    const heading = page.getByRole("heading", { name: "Анкета" });
-    if (!(await heading.isVisible().catch(() => false))) {
-      test.skip(true, "Анкета недоступна в текущем состоянии кандидата");
-    }
+    await expect(page.getByRole("heading", { name: "Анкета" })).toBeVisible();
     await expect(page.getByText(/Шаг \d+ из \d+|Проверка перед отправкой/)).toBeVisible();
     const next = page.getByRole("button", { name: /Далее|Проверить ответы/ });
     if (await next.isVisible().catch(() => false)) {

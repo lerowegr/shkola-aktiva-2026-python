@@ -22,7 +22,7 @@ const classes = computed(() => [
   "disabled:cursor-not-allowed disabled:opacity-50",
   props.variant === "primary" && "bg-accent text-accent-ink hover:brightness-110 active:brightness-95",
   props.variant === "ghost" && "border border-line bg-card text-ink hover:border-ink-soft",
-  props.variant === "telegram" && "bg-[#229ED9] text-white hover:brightness-110 active:brightness-95",
+  props.variant === "telegram" && "bg-[#1877a3] text-white hover:brightness-110 active:brightness-95",
 ]);
 </script>
 

@@ -74,7 +74,7 @@ const view = computed(() => {
     </span>
     <div class="min-w-0 flex-1">
       <p class="font-semibold">{{ view.title }}</p>
-      <p class="text-sm" :class="view.tone === 'todo' ? 'text-white/80' : 'text-ink-soft'">{{ view.text }}</p>
+      <p class="text-sm" :class="view.tone === 'todo' ? 'text-white' : 'text-ink-soft'">{{ view.text }}</p>
     </div>
     <span v-if="view.action" class="flex shrink-0 items-center gap-1 text-sm font-semibold">
       <span class="hidden sm:inline">{{ view.action }}</span>

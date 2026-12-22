@@ -83,7 +83,7 @@ function when(opensAt: string | null, closesAt: string | null): string {
           <span
             class="mt-1 rounded-full px-3 py-1 text-xs font-semibold sm:mt-0 sm:max-w-[45%] sm:shrink-0 sm:text-right"
             :class="{
-              'bg-accent/10 text-accent': stage.tone === 'now',
+              'bg-accent/10 text-[#1546c4]': stage.tone === 'now',
               'bg-brand-green-soft text-ok': stage.tone === 'done',
               'bg-brand-yellow-soft text-ink': stage.tone === 'wait',
               'bg-paper text-ink-soft': stage.tone === 'locked',

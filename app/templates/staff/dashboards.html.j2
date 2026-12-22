@@ -355,7 +355,7 @@
       <a class="link" href="/api/staff/dashboards/export?report=backlog&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">Скачать CSV</a>
     </div>
     <p class="muted small">Открытых переписок, где последнее слово за кандидатом: <strong>{{ backlog.open|format_count }}</strong>.</p>
-    <div class="split" style="grid-template-columns:minmax(0,2fr) minmax(0,3fr)">
+    <div class="split split--2-3">
       {% set backlog_bucket_rows = [] %}
       {% for bucket in backlog.buckets|default([]) %}{% set _ = backlog_bucket_rows.append({'label': bucket.label, 'value': bucket.count}) %}{% endfor %}
       {{ bar_list(backlog_bucket_rows, 'Переписок нет.') }}
@@ -504,7 +504,7 @@
       <h2 class="font-display" style="font-size:1.5rem">Итоги</h2>
       <a class="link" href="/api/staff/dashboards/export?report=final&faculty={{ selected_faculty|urlencode }}&course={{ selected_course|urlencode }}&day={{ selected_day|urlencode }}">CSV: баллы</a>
     </div>
-    <div class="split" style="grid-template-columns:minmax(0,2fr) minmax(0,3fr)">
+    <div class="split split--2-3">
       <div class="stack stack--sm">
         <h3 class="small strong">Распределение итоговых баллов</h3>
         {% if not final.count %}<p class="muted small">Итог посчитается, когда появятся оценки этапов.</p>
@@ -625,7 +625,7 @@
       {% else %}
       {% set spread = namespace(value=0.5) %}
       {% for row in st.reviewers %}{% if row.average is not none and st.overall is not none %}{% set diff = row.average - st.overall %}{% set ad = diff if diff >= 0 else -diff %}{% if ad > spread.value %}{% set spread.value = ad %}{% endif %}{% endif %}{% endfor %}
-      <div class="split" style="grid-template-columns:minmax(0,3fr) minmax(0,2fr)">
+      <div class="split split--3-2">
         <div class="stack stack--sm">
           {% for row in st.reviewers %}
           {% set delta = none %}

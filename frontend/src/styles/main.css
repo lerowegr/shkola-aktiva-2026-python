@@ -154,6 +154,10 @@ body {
  * (LandingScrollbar), а html получает класс landing.
  */
 @layer base {
+  [hidden] {
+    display: none !important;
+  }
+
   * {
     scrollbar-width: thin;
     scrollbar-color: rgb(37 37 37 / 0.3) transparent;

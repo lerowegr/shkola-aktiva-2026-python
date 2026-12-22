@@ -1,50 +1,48 @@
 # Визуальный эталон кабинета кандидата
 
-Эталонные скриншоты старого Nuxt-кабинета снимаются с исходного проекта
-(`/Users/egor/ША сайт + отбор`, коммит `654630f`) на стенде с тестовой базой:
-для каждой роли/состояния — десктоп 1280×900 и мобильный 375×812. Здесь
-зафиксированы матрица экранов, ключевые тексты и селекторы; снимки добавляются
-при приёмке (тикет 30). Для съёмки доступны приложение с тестовой БД и
-превью-стенд `frontend/e2e/preview_server.py` (синтетические данные).
+Скриншоты сняты на интегрированном приложении (FastAPI + PostgreSQL 16 +
+`.frontend-dist`) с синтетическими данными из `frontend/e2e/fixtures.py`:
+десктоп 1280×900 и мобильный 375×812, `prefers-reduced-motion: reduce`
+(анимации отключены для стабильного эталона), без service worker.
 
-## Матрица экранов и состояний
+Прежняя матрица экранов и состояний сохранена в `inventory.json`; ниже —
+фактически снятые файлы и сценарии.
 
-| Экран | URL | Состояния для сверки | Ключевой текст / селектор |
-|---|---|---|---|
-| Вход | `/login` | гость; ошибка пароля; Telegram-кнопка; demo | `h1` «Вход», form, `getByLabel("Логин или почта")` |
-| Новый пароль | `/password` | временный пароль; ошибки полей; сохранение | `h1` «Новый пароль» |
-| Приглашение | `/invite/{token}` | живое; использовано; истекло; не найдено | «Добро пожаловать» / «Ссылка не работает» |
-| Знакомство | `/cabinet/welcome` | пустая форма; ошибки; Telegram без пароля | `h1` «Давай познакомимся» |
-| Кабинет | `/cabinet` | анкета не начата/черновик/отправлена; ЦО; собеседование; итоги; пустой сезон | `h1` «Здравствуйте, …!» |
-| Анкета | `/cabinet/application` | upcoming/closed/DRAFT/SUBMITTED; шаги; проверка; автосохранение; ошибка сохранения; чтение ответов | «Шаг N из M», «Проверь ответы» |
-| ДЗ | `/cabinet/homework` | редирект в анкету | 303 → `/cabinet/application` |
-| Центр оценки | `/cabinet/assessment` | нет приглашения; приглашение без ответа; выбор слота; резерв; отказ; перезапись закрыта; пустые слоты | `h2#co-title` |
-| Собеседование | `/cabinet/interview` | не допущен; upcoming/open/closed; запись; перенос; отмена; прошло; итоги PASSED/REJECTED; нет слотов | `h1` «Собеседование» |
-| Сообщения | `/cabinet/messages` | пусто; переписка; отправка; ошибка; Telegram привязан/нет | textarea «Сообщение организаторам» |
-| Участие | `/cabinet/participation` | нет формы; шаг согласия; детали; несовершеннолетний; заявление получено/нет; успех; ошибка | `h1` «Анкета участника» |
-| Профиль | `/cabinet/profile` | аватар/заглушка; сохранение ника; ошибка; загрузка фото | `h1` «Профиль» |
-| Уведомления | `/cabinet/settings` | Telegram привязан/нет; пуши off/on/denied/needs-install/unsupported; темы; ошибка переключателя | `h1` «Уведомления» |
-| Рейтинг | `/cabinet/rating` | общий пусто/топ; зачёт игры пусто/топ; загрузка/ошибка; своя строка | `role=tablist` «Зачёты» |
-| Задание дня | `/cabinet/daily` | не решено (MEMORY/PIXEL/QUIZ); решено; серия; ошибка/повтор | `h1` «Задание дня» |
-| Мини-игры | `/cabinet/games` | список; тест пройден; пусто | `h1` «Мини-игры» |
-| Игра | `/cabinet/games/{game}` | партия; пауза; итог; рекорд; место; топ-10; тест intro/question/result; 404 | `h1` название игры |
-| Приезд | `/cabinet/arrival/{id}` | опрос; отвечено; недоступен; ошибка | `h1` «Спасибо за твой ответ» |
+## Сценарии и данные
 
-## Как снять снимки
+| Кто | Аккаунт | Состояние |
+|---|---|---|
+| Гость | — | `/login`: демо-вход, форма пароля, Telegram-кнопка |
+| Новый кандидат | `masha@demo.local` | `/cabinet/welcome`: знакомство |
+| Кандидат (черновик) | `anya@demo.local` | `/cabinet`, `/cabinet/application` (DRAFT), `/test`, пустые ЦО/собеседование/участие, сообщения, профиль, уведомления, рейтинг, задание дня, мини-игры, «Пары», тест про ША |
+| Кандидат с записью на ЦО | `dasha@demo.local` | `/cabinet/assessment` — место и время сбора |
+| Кандидат с записью на собеседование | `zhenya@demo.local` | `/cabinet/interview` — запись и срок перезаписи |
+| Кандидат PASSED | `kira@demo.local` | `/cabinet/interview` — поздравление, `/cabinet/participation` — анкета участника |
 
-Превью-стенд с синтетическими данными (без БД и секретов):
+## Файлы
+
+Десктоп (`*-desktop.png`, 1280×900) и мобильный (`*-375.png`, 375×812):
+`login`, `welcome`, `cabinet`, `application`, `test`, `assessment`,
+`interview`, `participation`, `messages`, `profile`, `settings`, `rating`,
+`daily`, `games`, `game-memory`, `game-quiz`, `assessment-booked`,
+`interview-booked`, `interview-passed`, `participation-form`.
+
+## Как переснять
 
 ```sh
+cd "/Users/egor/ША сайт + отбор питон/.worktrees/g-e2e"
+export DATABASE_URL="postgresql+psycopg://egor@localhost:5432/sha_run1_g"
+export OWNER_EMAIL="owner@e2e.test" DEMO_MODE=true NOTIFICATION_WORKER=off
+export APP_URL="http://127.0.0.1:8017" TELEGRAM_BOT_USERNAME="school_bot"
+.venv/bin/python frontend/e2e/fixtures.py
 cd frontend && npm run build && cd ..
-.venv/bin/python frontend/e2e/preview_server.py --port 8931
-# затем вручную/Playwright:
-# /login, /cabinet, /cabinet/application, /cabinet/assessment, /cabinet/interview,
-# /cabinet/participation, /cabinet/messages, /cabinet/games, /cabinet/games/memory,
-# /cabinet/games/quiz, /cabinet/settings, /cabinet/profile, /cabinet/rating,
-# /cabinet/daily, /cabinet/arrival/n1
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8017 &
+E2E_BASE_URL=http://127.0.0.1:8017 npm --prefix frontend run screenshots
 ```
 
-На реальном стенде (после подключения роутера и тикета 27) снимайте обе
-ширины 1280×900 и 375×812, сравнивайте с исходным проектом. Браузерные
-проверки 375 px (отсутствие горизонтальной прокрутки) уже в
-`frontend/e2e/cabinet/candidate.spec.ts` и `login.spec.ts`.
+Скрипт съёмки — `frontend/e2e/capture-baseline.mjs` (`npm run screenshots` в
+`frontend/`). Он не заменяет ручную сверку с исходным Nuxt-кабинетом, но
+фиксирует эталон текущего состояния. Проверки 375 px (без горизонтальной
+прокрутки), 0 critical/serious по axe, reduced-motion и PWA — в
+`frontend/e2e/**`; общие команды и внешние gates — в
+`docs/visual-baseline/README.md`.

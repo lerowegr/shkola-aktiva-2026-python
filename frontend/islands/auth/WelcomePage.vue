@@ -79,9 +79,9 @@ const chip = (active: boolean, invalid: boolean) =>
 <template>
   <main class="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-6 px-4 py-8">
     <div class="flex items-center gap-3">
-      <img src="/brand/mascots/green.webp" alt="" class="w-16">
-      <div class="flex flex-col gap-1">
-        <h1 class="font-display text-3xl">Давай познакомимся</h1>
+      <img src="/brand/mascots/green.webp" alt="" class="w-12 shrink-0 sm:w-16">
+      <div class="flex min-w-0 flex-col gap-1">
+        <h1 class="font-display break-words text-2xl sm:text-3xl">Давай познакомимся</h1>
         <p class="text-ink-soft text-sm">Один раз — и дальше всё подставится само: в тест, анкету и запись на этапы.</p>
       </div>
     </div>
