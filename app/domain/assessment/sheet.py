@@ -82,9 +82,10 @@ def load_sheet(session: Session, season_id: str, group_id: str, viewer_id: str) 
     criteria = _criteria(session, season_id)
     markers = _markers(session, season_id)
     try:
-        notes_raw = load_notes(session, season_id, group.id)
+        notes_raw = load_notes(session, season_id, group.id, viewer_id=viewer_id)
     except Exception:
-        notes_raw = {"tasks": [], "experts": [], "taskNotes": [], "groupNotes": []}
+        notes_raw = None
+    notes = notes_raw or {"columns": [], "tasks": [], "taskNotes": [], "groupNotes": []}
     members_rows = session.execute(
         select(AssessmentMembers, Applications)
         .join(Applications, Applications.id == AssessmentMembers.applicationId)
@@ -165,56 +166,14 @@ def load_sheet(session: Session, season_id: str, group_id: str, viewer_id: str) 
                 "reviews": reviews_out,
             }
         )
-    columns = [
-        {
-            "id": user.id,
-            "name": display_name(user),
-            "isMine": user.id == viewer_id,
-            "expert": True,
-        }
-        for user in experts_users
-    ]
-    columns.sort(key=lambda col: str(col["name"]).casefold())
-    known = {col["id"] for col in columns}
-    other_ids = {
-        row["authorId"]
-        for row in notes_raw.get("taskNotes", []) + notes_raw.get("groupNotes", [])
-        if row.get("authorId") and row["authorId"] not in known
-    }
-    others = []
-    for author_id in other_ids:
-        author = session.get(Users, author_id)
-        others.append(
-            {
-                "id": author_id,
-                "name": display_name(author) if author else "Без имени",
-                "isMine": author_id == viewer_id,
-                "expert": False,
-            }
-        )
-    others.sort(key=lambda col: str(col["name"]).casefold())
-    notes = {
-        "columns": columns + others,
-        "tasks": [{"id": t["id"], "title": t["title"]} for t in notes_raw.get("tasks", [])],
-        "taskNotes": [
-            {
-                "taskId": row["taskId"],
-                "applicationId": row["applicationId"],
-                "authorId": row["authorId"],
-                "text": row["text"],
-            }
-            for row in notes_raw.get("taskNotes", [])
-        ],
-        "groupNotes": [{"authorId": row["authorId"], "text": row["text"]} for row in notes_raw.get("groupNotes", [])],
-    }
     return {
         "id": group.id,
         "title": group.title,
         "session": {"id": slot.id, "title": slot.title} if slot is not None else None,
-        "building": slot.building if slot is not None else group.building,
-        "room": slot.room if slot is not None else group.room,
+        "building": (slot.building if slot is not None and slot.building is not None else group.building),
+        "room": slot.room if slot is not None and slot.room is not None else group.room,
         "startsAt": slot.startsAt if slot is not None else group.startsAt,
-        "note": slot.note if slot is not None else group.note,
+        "note": slot.note if slot is not None and slot.note is not None else group.note,
         "experts": [{"id": user.id, "name": display_name(user)} for user in experts_users],
         "criteria": criteria,
         "markers": markers,

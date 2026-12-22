@@ -577,7 +577,6 @@ STAFF_PAGES: tuple[dict[str, Any], ...] = (
         "staff/applications/[id].html.j2",
         "Анкета",
         "staff",
-        permission="applications.review|applications.view_all",
     ),
     _page(
         "/staff/homework",
@@ -591,7 +590,6 @@ STAFF_PAGES: tuple[dict[str, Any], ...] = (
         "staff/assessment/index.html.j2",
         "Центр оценки",
         "staff",
-        permission="applications.review|applications.assign",
     ),
     _page(
         "/staff/assessment/non-attendance",
@@ -605,14 +603,12 @@ STAFF_PAGES: tuple[dict[str, Any], ...] = (
         "staff/assessment/[id].html.j2",
         "Подгруппа ЦО",
         "staff",
-        permission="applications.review|applications.assign|applications.view_all",
     ),
     _page(
         "/staff/assessment/session/{id}",
         "staff/assessment/session/[id].html.j2",
         "Сбор ЦО",
         "staff",
-        permission="applications.assign|applications.view_all",
     ),
     _page("/staff/interviews", "staff/interviews.html.j2", "Собеседования", "staff"),
     _page("/staff/decisions", "staff/decisions.html.j2", "Итоги отбора", "staff", permission="applications.decide"),

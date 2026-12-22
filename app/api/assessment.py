@@ -7,13 +7,14 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.actions import ActionPayload, action
 from app.api.deps import require_permission, require_profile, require_user
 from app.core.audit import audit
 from app.core.config import get_settings
+from app.core.errors import ForbiddenError
 from app.core.season import require_current_season_id
 from app.core.serialization import json_ready
 from app.core.time import utcnow
@@ -21,23 +22,22 @@ from app.db.session import get_db
 from app.domain.assessment.candidate import answer_invite, choose_slot, load_candidate_assessment
 from app.domain.assessment.sessions import (
     MESSAGE_MAX,
+    assessment_experts,
     delete_session,
     invite_reserve_queue,
     invite_session,
     load_overview,
+    load_session_staff_page,
     message_session,
     move_candidate,
     notify_change,
     remind_session,
     save_session,
 )
+from app.domain.permissions import can
+from app.domain.stages import current_season
 from app.domain.users.actor import CurrentUser
-from app.models import (
-    Applications,
-    AssessmentInvites,
-    AssessmentSessions,
-    Users,
-)
+from app.models import Criteria
 
 router = APIRouter()
 
@@ -97,9 +97,51 @@ def _staff_guard() -> Any:
 @router.get("/api/staff/assessment")
 def assessment_overview(
     session: Annotated[Session, Depends(get_db)],
-    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    actor: Annotated[CurrentUser, Depends(require_user)],
 ) -> JSONResponse:
-    return JSONResponse(json_ready(load_overview(session, require_current_season_id(session))))
+    manage = can(actor, "applications.assign")
+    if not manage and not can(actor, "applications.review"):
+        raise ForbiddenError("Центр оценки — для мастеров отбора и распределяющих.")
+    season = current_season(session)
+    if season is None:
+        return JSONResponse({"statusCode": 404, "statusMessage": "Сезон ещё не заведён."}, status_code=404)
+    season_id = str(season["id"])
+    view_all = manage or can(actor, "applications.view_all")
+    overview = load_overview(session, season_id, None if view_all else actor.id)
+    stage_info = None
+    stages = season.get("stages")
+    if isinstance(stages, list):
+        for stage in stages:
+            if not isinstance(stage, dict):
+                continue
+            kind = stage.get("kind")
+            if getattr(kind, "value", kind) == "ASSESSMENT":
+                stage_info = {
+                    "title": stage.get("title"),
+                    "state": stage.get("state"),
+                    "opensAt": stage.get("opensAt"),
+                    "closesAt": stage.get("closesAt"),
+                }
+                break
+    criteria_count = session.execute(
+        select(func.count())
+        .select_from(Criteria)
+        .where(Criteria.seasonId == season_id, Criteria.stageKind == "ASSESSMENT")
+    ).scalar_one()
+    return JSONResponse(
+        json_ready(
+            {
+                "manage": manage,
+                "year": season.get("year"),
+                "viewAll": view_all,
+                "me": actor.id,
+                "stage": stage_info,
+                "criteria": int(criteria_count),
+                **overview,
+                "experts": assessment_experts(session) if manage else [],
+            }
+        )
+    )
 
 
 @router.post("/api/staff/assessment/session")
@@ -175,51 +217,16 @@ def assessment_session_delete(
 def assessment_session_page(
     session_id: str,
     session: Annotated[Session, Depends(get_db)],
-    _actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+    actor: Annotated[CurrentUser, Depends(require_user)],
 ) -> JSONResponse:
+    manage = can(actor, "applications.assign")
+    if not manage and not can(actor, "applications.view_all"):
+        raise ForbiddenError("Страница сбора — для распределяющих. Ваши подгруппы — в «Центре оценки».")
     season_id = require_current_season_id(session)
-    slot = session.execute(
-        select(AssessmentSessions).where(AssessmentSessions.id == session_id, AssessmentSessions.seasonId == season_id)
-    ).scalar_one_or_none()
-    if slot is None:
+    data = load_session_staff_page(session, season_id, session_id, manage)
+    if data is None:
         return JSONResponse({"statusCode": 404, "statusMessage": "Сбор не найден."}, status_code=404)
-    people = session.execute(
-        select(AssessmentInvites, Applications, Users)
-        .join(Applications, Applications.id == AssessmentInvites.applicationId)
-        .join(Users, Users.id == Applications.userId)
-        .where(AssessmentInvites.sessionId == slot.id)
-        .order_by(Users.lastName, Users.firstName)
-    ).all()
-    return JSONResponse(
-        json_ready(
-            {
-                "id": slot.id,
-                "title": slot.title,
-                "building": slot.building,
-                "room": slot.room,
-                "startsAt": slot.startsAt,
-                "note": slot.note,
-                "faculties": slot.faculties or [],
-                "reserve": slot.reserve,
-                "capacity": slot.capacity,
-                "invites": [
-                    {
-                        "id": invite.id,
-                        "applicationId": app.id,
-                        "userId": user.id,
-                        "name": " ".join(part for part in (app.lastName, app.firstName, app.middleName) if part)
-                        or "Без имени",
-                        "faculty": user.faculty,
-                        "answer": invite.answer,
-                        "reserveQueued": invite.reserveQueued,
-                        "attended": invite.attended,
-                        "phone": user.phone,
-                    }
-                    for invite, app, user in people
-                ],
-            }
-        )
-    )
+    return JSONResponse(json_ready(data))
 
 
 @router.post("/api/staff/assessment/invite")

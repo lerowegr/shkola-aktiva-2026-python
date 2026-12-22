@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.ids import new_cuid
@@ -31,14 +31,20 @@ from app.domain.assessment.rules import (
 )
 from app.domain.notifications.notify import NotifyInput, NotifyOptions, notify
 from app.domain.profile.onboarding import FACULTIES
+from app.domain.users.actor import display_name
 from app.models import (
     Applications,
     AssessmentGroups,
     AssessmentInvites,
     AssessmentMembers,
     AssessmentSessions,
+    Criteria,
     Reviews,
+    ReviewScores,
+    Roles,
     Seasons,
+    Submissions,
+    UserRoles,
     Users,
     Userstatus,
     t_assessment_experts,
@@ -657,36 +663,176 @@ def _unplaced_note(unplaced: int) -> str:
     )
 
 
-def load_overview(session: Session, season_id: str) -> dict[str, Any]:
-    sessions = (
+def _full_name(application: Applications) -> str:
+    return (
+        " ".join(part for part in (application.lastName, application.firstName, application.middleName) if part)
+        or "Без имени"
+    )
+
+
+def _assessment_criteria_count(session: Session, season_id: str) -> int:
+    return int(
         session.execute(
-            select(AssessmentSessions)
-            .where(AssessmentSessions.seasonId == season_id)
-            .order_by(AssessmentSessions.startsAt)
+            select(func.count())
+            .select_from(Criteria)
+            .where(Criteria.seasonId == season_id, Criteria.stageKind == "ASSESSMENT")
+        ).scalar_one()
+    )
+
+
+def assessment_experts(session: Session) -> list[dict[str, str]]:
+    """Мастера отбора с правом оценки — для назначения экспертами."""
+    rows = (
+        session.execute(
+            select(Users).where(
+                Users.status == Userstatus.ACTIVE,
+                exists().where(
+                    UserRoles.userId == Users.id,
+                    Roles.id == UserRoles.roleId,
+                    Roles.permissions.contains(["applications.review"]),
+                ),
+            )
         )
         .scalars()
         .all()
     )
-    invite_rows = session.execute(
-        select(AssessmentInvites, AssessmentSessions)
-        .join(AssessmentSessions, AssessmentSessions.id == AssessmentInvites.sessionId)
-        .where(AssessmentSessions.seasonId == season_id)
+    result = [{"id": user.id, "name": display_name(user)} for user in rows]
+    result.sort(key=lambda person: person["name"].casefold())
+    return result
+
+
+def _group_summaries(session: Session, group_ids: list[str], criteria_count: int) -> dict[str, dict[str, Any]]:
+    if not group_ids:
+        return {}
+    groups = session.execute(select(AssessmentGroups).where(AssessmentGroups.id.in_(group_ids))).scalars().all()
+    expert_rows = session.execute(
+        select(t_assessment_experts.c.groupId, Users)
+        .join(Users, Users.id == t_assessment_experts.c.userId)
+        .where(t_assessment_experts.c.groupId.in_(group_ids))
     ).all()
-    reserve = _reserve_of(session, season_id)
-    reserve_id = reserve.id if reserve else None
+    experts_by_group: dict[str, list[Users]] = {}
+    for gid, user in expert_rows:
+        experts_by_group.setdefault(gid, []).append(user)
+    member_rows = session.execute(
+        select(AssessmentMembers.groupId, AssessmentMembers.applicationId).where(
+            AssessmentMembers.groupId.in_(group_ids)
+        )
+    ).all()
+    members_by_group: dict[str, list[str]] = {}
+    all_member_ids: list[str] = []
+    for gid, application_id in member_rows:
+        members_by_group.setdefault(gid, []).append(application_id)
+        all_member_ids.append(application_id)
+    reviews_by_app: dict[str, list[Reviews]] = {}
+    score_counts: dict[str, int] = {}
+    if all_member_ids:
+        review_rows = (
+            session.execute(
+                select(Reviews).where(Reviews.applicationId.in_(all_member_ids), Reviews.stageKind == "ASSESSMENT")
+            )
+            .scalars()
+            .all()
+        )
+        for review in review_rows:
+            reviews_by_app.setdefault(review.applicationId, []).append(review)
+        review_ids = [review.id for review in review_rows]
+        if review_ids:
+            score_counts = {
+                review_id: int(count)
+                for review_id, count in session.execute(
+                    select(ReviewScores.reviewId, func.count())
+                    .where(ReviewScores.reviewId.in_(review_ids))
+                    .group_by(ReviewScores.reviewId)
+                ).all()
+            }
+    summaries: dict[str, dict[str, Any]] = {}
+    for group in groups:
+        experts = sorted(
+            ({"id": user.id, "name": display_name(user)} for user in experts_by_group.get(group.id, [])),
+            key=lambda person: str(person["name"]).casefold(),
+        )
+        expert_ids = {person["id"] for person in experts}
+        members = members_by_group.get(group.id, [])
+        done = 0
+        if criteria_count > 0:
+            for application_id in members:
+                relevant = [
+                    review for review in reviews_by_app.get(application_id, []) if review.reviewerId in expert_ids
+                ]
+                if relevant and all(score_counts.get(review.id, 0) >= criteria_count for review in relevant):
+                    done += 1
+        summaries[group.id] = {
+            "id": group.id,
+            "title": group.title,
+            "faculty": group.faculty,
+            "experts": experts,
+            "members": len(members),
+            "done": done,
+        }
+    return summaries
+
+
+def load_overview(session: Session, season_id: str, only_expert: str | None = None) -> dict[str, Any]:
+    session_query = select(AssessmentSessions).where(AssessmentSessions.seasonId == season_id)
+    if only_expert:
+        session_query = session_query.where(
+            exists().where(
+                AssessmentGroups.sessionId == AssessmentSessions.id,
+                exists().where(
+                    t_assessment_experts.c.groupId == AssessmentGroups.id,
+                    t_assessment_experts.c.userId == only_expert,
+                ),
+            )
+        )
+    sessions = (
+        session.execute(session_query.order_by(AssessmentSessions.startsAt, AssessmentSessions.id)).scalars().all()
+    )
+    session_ids = [slot.id for slot in sessions]
+    groups: list[AssessmentGroups] = []
+    if session_ids:
+        group_query = select(AssessmentGroups).where(AssessmentGroups.sessionId.in_(session_ids))
+        if only_expert:
+            group_query = group_query.where(
+                exists().where(
+                    t_assessment_experts.c.groupId == AssessmentGroups.id,
+                    t_assessment_experts.c.userId == only_expert,
+                )
+            )
+        groups = list(
+            session.execute(group_query.order_by(AssessmentGroups.createdAt, AssessmentGroups.id)).scalars().all()
+        )
+    criteria_count = _assessment_criteria_count(session, season_id)
+    summaries = _group_summaries(session, [group.id for group in groups], criteria_count)
+    invite_rows = (
+        session.execute(
+            select(AssessmentInvites, AssessmentSessions)
+            .join(AssessmentSessions, AssessmentSessions.id == AssessmentInvites.sessionId)
+            .where(AssessmentSessions.seasonId == season_id)
+        ).all()
+        if session_ids
+        else []
+    )
+    reserve_in_sessions = next((slot.id for slot in sessions if slot.reserve), None)
+    if reserve_in_sessions is None:
+        reserve = _reserve_of(session, season_id)
+        reserve_id = reserve.id if reserve else None
+    else:
+        reserve_id = reserve_in_sessions
     rows = []
     for slot in sessions:
-        own = [(inv, s) for inv, s in invite_rows if s.id == slot.id]
+        own = [inv for inv, owner in invite_rows if owner.id == slot.id]
         moved_here = 0
         if slot.reserve and slot.id == reserve_id:
-            moved_here = sum(1 for inv, _ in invite_rows if value_of(inv.answer) == "RESERVE" and not inv.reserveQueued)
-        going = sum(1 for inv, _ in own if value_of(inv.answer) == "GOING" and not inv.reserveQueued) + moved_here
+            moved_here = sum(
+                1 for inv, _owner in invite_rows if value_of(inv.answer) == "RESERVE" and not inv.reserveQueued
+            )
+        going = sum(1 for inv in own if value_of(inv.answer) == "GOING" and not inv.reserveQueued) + moved_here
         counts = {
             "invited": len(own),
             "going": going,
-            "reserve": sum(1 for inv, _ in own if value_of(inv.answer) == "RESERVE"),
-            "cant": sum(1 for inv, _ in own if value_of(inv.answer) == "CANT"),
-            "silent": sum(1 for inv, _ in own if inv.answer is None),
+            "reserve": sum(1 for inv in own if value_of(inv.answer) == "RESERVE"),
+            "cant": sum(1 for inv in own if value_of(inv.answer) == "CANT"),
+            "silent": sum(1 for inv in own if inv.answer is None),
         }
         rows.append(
             {
@@ -713,18 +859,28 @@ def load_overview(session: Session, season_id: str) -> dict[str, Any]:
                     ),
                 ),
                 "counts": counts,
-                "groups": [],
+                "groups": [summaries[group.id] for group in groups if group.sessionId == slot.id],
             }
         )
+
+    if only_expert:
+        return {
+            "sessions": rows,
+            "reserveQueue": [],
+            "notInvited": 0,
+            "noFaculty": 0,
+            "hasReserve": reserve_id is not None,
+        }
 
     queued = session.execute(
         select(AssessmentInvites, Applications, Users)
         .join(Applications, Applications.id == AssessmentInvites.applicationId)
         .join(Users, Users.id == Applications.userId)
+        .join(AssessmentSessions, AssessmentSessions.id == AssessmentInvites.sessionId)
         .where(
             AssessmentInvites.answer == "RESERVE",
             AssessmentInvites.reserveQueued.is_(True),
-            Applications.seasonId == season_id,
+            AssessmentSessions.seasonId == season_id,
             Applications.status == "SUBMITTED",
             Users.status == Userstatus.ACTIVE,
         )
@@ -733,7 +889,7 @@ def load_overview(session: Session, season_id: str) -> dict[str, Any]:
     reserve_queue = [
         {
             "applicationId": app.id,
-            "name": " ".join(part for part in (app.lastName, app.firstName, app.middleName) if part) or "Без имени",
+            "name": _full_name(app),
             "faculty": user.faculty,
             "queuedAt": invite.answeredAt,
             "offered": invite.reserveOffered,
@@ -743,17 +899,242 @@ def load_overview(session: Session, season_id: str) -> dict[str, Any]:
     free = session.execute(
         select(Applications, Users)
         .join(Users, Users.id == Applications.userId)
-        .where(Applications.seasonId == season_id, Applications.status == "SUBMITTED")
+        .where(
+            Applications.seasonId == season_id,
+            Applications.status == "SUBMITTED",
+            ~exists().where(AssessmentInvites.applicationId == Applications.id),
+        )
     ).all()
-    invited_ids = set(session.execute(select(AssessmentInvites.applicationId)).scalars().all())
-    not_invited = [(app, user) for app, user in free if app.id not in invited_ids]
     return {
         "sessions": rows,
         "reserveQueue": reserve_queue,
-        "notInvited": len(not_invited),
-        "noFaculty": sum(1 for _app, user in not_invited if not user.faculty),
+        "notInvited": len(free),
+        "noFaculty": sum(1 for _app, user in free if not user.faculty),
         "hasReserve": reserve_id is not None,
     }
+
+
+def _session_people_links(text: str | None) -> list[dict[str, str]]:
+    from app.web.staff import homework_links
+
+    return homework_links(text)
+
+
+def load_session_page(session: Session, season_id: str, session_id: str, manage: bool) -> dict[str, Any] | None:
+    slot = session.execute(
+        select(AssessmentSessions).where(AssessmentSessions.id == session_id, AssessmentSessions.seasonId == season_id)
+    ).scalar_one_or_none()
+    if slot is None:
+        return None
+    reserve = _reserve_of(session, season_id)
+    reserve_id = reserve.id if reserve is not None else None
+    criteria_count = _assessment_criteria_count(session, season_id)
+    groups = (
+        session.execute(
+            select(AssessmentGroups)
+            .where(AssessmentGroups.sessionId == slot.id)
+            .order_by(AssessmentGroups.createdAt, AssessmentGroups.id)
+        )
+        .scalars()
+        .all()
+    )
+    group_ids = [group.id for group in groups]
+    group_id_set = set(group_ids)
+    summaries = _group_summaries(session, group_ids, criteria_count)
+
+    invite_query = (
+        select(AssessmentInvites)
+        .join(AssessmentSessions, AssessmentSessions.id == AssessmentInvites.sessionId)
+        .where(AssessmentSessions.seasonId == season_id)
+    )
+    if slot.reserve:
+        invite_query = invite_query.where(
+            or_(AssessmentInvites.sessionId == slot.id, AssessmentInvites.answer == "RESERVE")
+        )
+    else:
+        invite_query = invite_query.where(AssessmentInvites.sessionId == slot.id)
+    invites = session.execute(invite_query).scalars().all()
+    application_ids = list({invite.applicationId for invite in invites})
+    applications = (
+        {
+            app.id: app
+            for app in session.execute(select(Applications).where(Applications.id.in_(application_ids))).scalars().all()
+        }
+        if application_ids
+        else {}
+    )
+    user_ids = {app.userId for app in applications.values()}
+    users = (
+        {user.id: user for user in session.execute(select(Users).where(Users.id.in_(user_ids))).scalars().all()}
+        if user_ids
+        else {}
+    )
+    member_groups = (
+        {
+            member.applicationId: member.groupId
+            for member in session.execute(
+                select(AssessmentMembers).where(AssessmentMembers.applicationId.in_(application_ids))
+            )
+            .scalars()
+            .all()
+        }
+        if application_ids
+        else {}
+    )
+    submissions = (
+        session.execute(
+            select(Submissions)
+            .where(
+                Submissions.applicationId.in_(application_ids),
+                Submissions.stageKind == "HOMEWORK",
+                Submissions.replacedAt.is_(None),
+            )
+            .order_by(Submissions.applicationId, Submissions.submittedAt.desc(), Submissions.id.desc())
+        )
+        .scalars()
+        .all()
+        if application_ids
+        else []
+    )
+    submission_text: dict[str, str | None] = {}
+    for submission in submissions:
+        if submission.applicationId not in submission_text:
+            submission_text[submission.applicationId] = submission.text
+
+    def person(invite: AssessmentInvites) -> dict[str, Any]:
+        application = applications.get(invite.applicationId)
+        if application is None:
+            raise RuntimeError("Приглашение без анкеты")
+        user = users.get(application.userId)
+        group_id = member_groups.get(application.id)
+        answer = value_of(invite.answer) if invite.answer is not None else None
+        return {
+            "applicationId": application.id,
+            "name": _full_name(application),
+            "faculty": user.faculty if user is not None else None,
+            "answer": answer,
+            "attended": bool(invite.attended),
+            "groupId": group_id if group_id in group_id_set else None,
+            "homeworkLinks": _session_people_links(submission_text.get(application.id)),
+        }
+
+    def by_name(item: dict[str, Any]) -> str:
+        return str(item["name"]).casefold()
+
+    own = [person(invite) for invite in invites if invite.sessionId == slot.id]
+    answers = {
+        "going": sorted([item for item in own if item["answer"] == "GOING"], key=by_name),
+        "reserve": sorted([item for item in own if item["answer"] == "RESERVE"], key=by_name),
+        "cant": sorted([item for item in own if item["answer"] == "CANT"], key=by_name),
+        "silent": sorted([item for item in own if item["answer"] is None], key=by_name),
+    }
+
+    def belongs_to_day(invite: AssessmentInvites) -> bool:
+        if day_of(_DayView(invite), reserve_id) == slot.id:
+            return True
+        return bool(
+            value_of(invite.answer) == "CANT"
+            and invite.sessionId == slot.id
+            and member_groups.get(invite.applicationId) in group_id_set
+        )
+
+    day = [person(invite) for invite in invites if belongs_to_day(invite)]
+    groups_out = []
+    for group in groups:
+        summary = summaries[group.id]
+        people = sorted([item for item in day if item["groupId"] == group.id], key=by_name)
+        groups_out.append({**summary, "people": people})
+
+    def rank(item: dict[str, Any]) -> int:
+        if item["attended"]:
+            return 0
+        if item["answer"] in ("GOING", "RESERVE"):
+            return 1
+        return 2
+
+    unassigned = sorted([item for item in day if item["groupId"] is None], key=lambda item: (rank(item), by_name(item)))
+    no_faculty: list[dict[str, Any]] = []
+    if manage:
+        no_faculty_rows = session.execute(
+            select(Applications, Users)
+            .join(Users, Users.id == Applications.userId)
+            .where(
+                Applications.seasonId == season_id,
+                Applications.status == "SUBMITTED",
+                ~exists().where(AssessmentInvites.applicationId == Applications.id),
+                Users.faculty.is_(None),
+            )
+            .order_by(Applications.lastName, Applications.firstName)
+        ).all()
+        no_faculty = [
+            {"applicationId": application.id, "name": _full_name(application)} for application, _user in no_faculty_rows
+        ]
+
+    moved_here = 0
+    if slot.reserve and slot.id == reserve_id:
+        moved_here = sum(1 for invite in invites if value_of(invite.answer) == "RESERVE" and not invite.reserveQueued)
+    occupied = len(answers["going"]) + moved_here
+    return {
+        "session": {
+            "id": slot.id,
+            "title": slot.title,
+            "building": slot.building,
+            "room": slot.room,
+            "startsAt": slot.startsAt,
+            "note": slot.note,
+            "faculties": slot.faculties or [],
+            "reserve": slot.reserve,
+            "capacity": slot.capacity,
+            "occupied": occupied,
+            "invitedAt": slot.invitedAt,
+            "stale": place_changed(
+                slot.invited,
+                place_of(
+                    {
+                        "building": slot.building,
+                        "room": slot.room,
+                        "startsAt": slot.startsAt,
+                        "note": slot.note,
+                    }
+                ),
+            ),
+            "counts": {
+                "invited": len(own),
+                "going": occupied,
+                "reserve": len(answers["reserve"]),
+                "cant": len(answers["cant"]),
+                "silent": len(answers["silent"]),
+            },
+        },
+        "answers": answers,
+        "groups": groups_out,
+        "unassigned": unassigned,
+        "noFaculty": no_faculty,
+    }
+
+
+def load_session_staff_page(session: Session, season_id: str, session_id: str, manage: bool) -> dict[str, Any] | None:
+    page = load_session_page(session, season_id, session_id, manage)
+    if page is None:
+        return None
+    experts: list[dict[str, Any]] = []
+    targets: list[dict[str, Any]] = []
+    if manage:
+        experts = assessment_experts(session)
+        targets = [
+            {"id": slot.id, "title": slot.title, "startsAt": slot.startsAt, "reserve": slot.reserve}
+            for slot in session.execute(
+                select(AssessmentSessions)
+                .where(
+                    AssessmentSessions.seasonId == season_id,
+                    AssessmentSessions.startsAt > utcnow() - timedelta(hours=3),
+                )
+                .order_by(AssessmentSessions.startsAt)
+            )
+            .scalars()
+            .all()
+        ]
+    return {"manage": manage, "page": page, "experts": experts, "targets": targets}
 
 
 MESSAGE_MAX = 1000

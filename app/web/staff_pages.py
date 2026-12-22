@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import current_user
@@ -28,8 +28,19 @@ from app.domain.admin import forms as forms_service
 from app.domain.admin.broadcast import SEGMENTS, segment_user_ids
 from app.domain.applications.review import review_summary
 from app.domain.applications.review_store import load_review_history
-from app.domain.assessment.groups import GroupError, load_notes, load_tasks
-from app.domain.assessment.sessions import load_overview
+from app.domain.assessment.groups import load_tasks
+from app.domain.assessment.rules import (
+    assessment_booking_issue,
+    missed_assessment,
+    slot_starts_at,
+    value_of,
+)
+from app.domain.assessment.sessions import (
+    assessment_experts,
+    load_overview,
+    load_session_staff_page,
+)
+from app.domain.assessment.sheet import load_sheet
 from app.domain.decisions.decisions import rank_final
 from app.domain.permissions import PERMISSION_GROUPS, can, can_grant_role
 from app.domain.profile.faculty import parse_faculty_filter
@@ -41,9 +52,7 @@ from app.domain.users.actor import CurrentUser, display_name
 from app.models import (
     Answers,
     Applications,
-    AssessmentGroups,
     AssessmentInvites,
-    AssessmentMembers,
     AssessmentSessions,
     Criteria,
     FormQuestions,
@@ -62,13 +71,14 @@ from app.models import (
     Uploads,
     UserRoles,
     Users,
+    Userstatus,
     t_assessment_experts,
 )
 from app.services.dashboards import dashboard_payload
 from app.services.exports.quiz import test_overview as quiz_test_overview
 from app.services.reporting.timefmt import msk_day_key as report_msk_day_key
 from app.services.reporting.timefmt import now_utc
-from app.web.staff import STAFF_PAGES, create_staff_environment, homework_links, place_line
+from app.web.staff import STAFF_PAGES, create_staff_environment
 from app.web.templating import DEFAULT_TEMPLATES_DIR
 
 logger = logging.getLogger("sha.web.staff")
@@ -261,13 +271,13 @@ def _old_review(session: Session, review: Reviews, criteria: list[dict[str, Any]
         "isMine": review.reviewerId == actor_id,
         "released": review.releasedAt is not None,
         "scores": {s.criterionId: s.score for s in score_rows},
-        "scoreComments": {s.criterionId: s.comment or "" for s in score_rows},
+        "scoreComments": {s.criterionId: s.comment for s in score_rows if s.comment},
         "markers": {m.markerId: m.note for m in marker_rows},
         "comment": review.comment or "",
         "summary": summary,
         "updatedAt": review.updatedAt,
-        "updatedBy": display_name(updater) if updater else "",
-        "touched": bool(review.updatedById or review.comment or score_rows or marker_rows),
+        "updatedBy": display_name(updater) if updater else None,
+        "touched": review.updatedById is not None,
     }
 
 
@@ -444,6 +454,115 @@ def _initials(app: Applications) -> str:
     return ((app.lastName or "")[:1] + (app.firstName or "")[:1]).upper() or "?"
 
 
+def _neighbours(
+    session: Session,
+    actor: CurrentUser,
+    season_id: str,
+    application_id: str,
+    stage: str,
+    scope: str,
+) -> tuple[str | None, str | None]:
+    query = select(Applications.id).where(
+        Applications.seasonId == season_id,
+        Applications.status == "SUBMITTED",
+    )
+    if stage == "HOMEWORK":
+        query = query.where(
+            exists().where(
+                Submissions.applicationId == Applications.id,
+                Submissions.stageKind == "HOMEWORK",
+                Submissions.replacedAt.is_(None),
+            )
+        )
+    elif stage == "INTERVIEW":
+        query = query.where(
+            exists().where(
+                Reviews.applicationId == Applications.id,
+                Reviews.stageKind == "INTERVIEW",
+            )
+        )
+    if scope == "mine":
+        query = query.where(
+            exists().where(
+                Reviews.applicationId == Applications.id,
+                Reviews.stageKind == stage,
+                Reviews.reviewerId == actor.id,
+                Reviews.releasedAt.is_(None),
+            )
+        )
+    ids = list(session.execute(query.order_by(Applications.submittedAt, Applications.id)).scalars().all())
+    try:
+        index = ids.index(application_id)
+    except ValueError:
+        return None, None
+    previous = ids[index - 1] if index > 0 else None
+    following = ids[index + 1] if index + 1 < len(ids) else None
+    return previous, following
+
+
+def _reviewers_with_load(session: Session, season_id: str) -> list[dict[str, Any]]:
+    people = (
+        session.execute(
+            select(Users).where(
+                Users.status == Userstatus.ACTIVE,
+                exists().where(
+                    UserRoles.userId == Users.id,
+                    Roles.id == UserRoles.roleId,
+                    Roles.permissions.contains(["applications.review"]),
+                ),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    counts = dict(
+        session.execute(
+            select(Reviews.reviewerId, func.count())
+            .join(Applications, Applications.id == Reviews.applicationId)
+            .where(Reviews.stageKind == "APPLICATION", Applications.seasonId == season_id)
+            .group_by(Reviews.reviewerId)
+        ).all()
+    )
+    rows = [{"id": person.id, "name": display_name(person), "load": int(counts.get(person.id, 0))} for person in people]
+    rows.sort(key=lambda row: str(row["name"]).casefold())
+    return rows
+
+
+def _card_missed(session: Session, season_id: str, invite: AssessmentInvites | None) -> bool:
+    if invite is None:
+        return False
+    now = utcnow()
+    slots = (
+        session.execute(
+            select(AssessmentSessions)
+            .where(AssessmentSessions.seasonId == season_id)
+            .order_by(AssessmentSessions.startsAt, AssessmentSessions.id)
+        )
+        .scalars()
+        .all()
+    )
+    starts = [slot_starts_at(slot.startsAt, slot.invited) for slot in slots]
+    last_session_at = max(starts) if starts else None
+    reserve = next((slot for slot in slots if slot.reserve), None)
+    reserve_starts = slot_starts_at(reserve.startsAt, reserve.invited) if reserve is not None else None
+    if assessment_booking_issue(invite, last_session_at, now) is not None:
+        return True
+    invite_session = session.get(AssessmentSessions, invite.sessionId)
+    invite_starts = (
+        slot_starts_at(invite_session.startsAt, invite_session.invited) if invite_session is not None else None
+    )
+    return missed_assessment(
+        {
+            "attended": invite.attended,
+            "answer": value_of(invite.answer) if invite.answer is not None else None,
+            "reserveQueued": invite.reserveQueued,
+            "sessionStartsAt": invite_starts,
+        },
+        reserve_starts,
+        now,
+    )
+
+
 # ---------------------------------------------------------------------------
 # /staff, /staff/all, /staff/homework
 # ---------------------------------------------------------------------------
@@ -595,6 +714,18 @@ def staff_application_page(
     if row is None:
         return _error(request, session, actor, 404, "Анкета не найдена.")
     app, person = row
+    submissions_stage = "APPLICATION" if stage == "APPLICATION" else "HOMEWORK"
+    submission_rows = list(
+        session.execute(
+            select(Submissions)
+            .where(Submissions.applicationId == app.id, Submissions.stageKind == submissions_stage)
+            .order_by(Submissions.submittedAt.desc(), Submissions.id.desc())
+        )
+        .scalars()
+        .all()
+    )
+    if stage == "HOMEWORK" and not submission_rows:
+        return _error(request, session, actor, 404, "Домашнее задание ещё не сдано.")
     criteria = _criteria_dicts(session, season_id, stage)
     markers = _markers_dicts(session, season_id, stage)
     review_rows = list(
@@ -606,10 +737,10 @@ def staff_application_page(
         .scalars()
         .all()
     )
-    view_all = actor.is_owner or can(actor, "applications.view_all")
-    mine = next((r for r in review_rows if r.reviewerId == actor.id and r.releasedAt is None), None)
-    if not view_all and mine is None:
-        return _error(request, session, actor, 403, "Эта анкета вам не назначена.")
+    assigned_to_me = any(review.reviewerId == actor.id and review.releasedAt is None for review in review_rows)
+    may_review = assigned_to_me and can(actor, "applications.review")
+    if not may_review and not can(actor, "applications.view_all"):
+        return _error(request, session, actor, 403, "Эта анкета вам недоступна.")
     reviews_out = [_old_review(session, review, criteria, actor.id) for review in review_rows]
     answers_rows = session.execute(select(Answers).where(Answers.applicationId == app.id)).scalars().all()
     answer_map = {a.questionId: a.value for a in answers_rows}
@@ -632,21 +763,12 @@ def staff_application_page(
         .scalars()
         .all()
     )
-    homework_sections = {s.title for s in sections if s.homework}
+    homework_sections = {s.title for s in sections if s.homework} if stage != "APPLICATION" else set()
     homework_tasks = [
-        {"label": q.label, "help": q.help or q.label} for q in questions_rows if q.section in homework_sections
+        {"label": q.label, "help": q.help}
+        for q in questions_rows
+        if q.section in homework_sections and q.help and q.help.strip()
     ]
-    submission_rows = list(
-        session.execute(
-            select(Submissions)
-            .where(Submissions.applicationId == app.id, Submissions.stageKind == "HOMEWORK")
-            .order_by(Submissions.submittedAt.desc())
-        )
-        .scalars()
-        .all()
-    )
-    current_submitted = [s for s in submission_rows if s.replacedAt is None]
-    current_id = current_submitted[0].id if current_submitted else (submission_rows[0].id if submission_rows else None)
     submissions_out: list[dict[str, Any]] = []
     for sub in submission_rows:
         upload = session.get(Uploads, sub.uploadId) if sub.uploadId else None
@@ -657,42 +779,50 @@ def staff_application_page(
                 "text": sub.text,
                 "via": _val(sub.via),
                 "file": {"id": upload.id, "filename": upload.filename, "size": upload.size} if upload else None,
-                "current": sub.id == current_id,
+                "current": sub.replacedAt is None,
             }
         )
     invite = session.execute(
         select(AssessmentInvites).where(AssessmentInvites.applicationId == app.id)
     ).scalar_one_or_none()
-    missed = bool(invite is not None and not invite.attended)
+    missed = _card_missed(session, season_id, invite)
     interview_info = None
-    booking_row = session.execute(
-        select(InterviewBookings, InterviewSlots)
-        .join(InterviewSlots, InterviewSlots.id == InterviewBookings.slotId)
-        .where(InterviewBookings.applicationId == app.id, InterviewBookings.cancelledAt.is_(None))
-    ).first()
-    if booking_row is not None:
-        booking, slot = booking_row
-        interviewers = [
-            display_name(u)
-            for u in session.execute(
-                select(Users)
-                .join(SlotInterviewers, SlotInterviewers.userId == Users.id)
-                .where(SlotInterviewers.slotId == slot.id)
+    if stage == "INTERVIEW":
+        booking_row = session.execute(
+            select(InterviewBookings, InterviewSlots)
+            .join(InterviewSlots, InterviewSlots.id == InterviewBookings.slotId)
+            .where(InterviewBookings.applicationId == app.id, InterviewBookings.cancelledAt.is_(None))
+            .limit(1)
+        ).first()
+        if booking_row is not None:
+            _booking, slot = booking_row
+            interviewers = [
+                display_name(u)
+                for u in session.execute(
+                    select(Users)
+                    .join(SlotInterviewers, SlotInterviewers.userId == Users.id)
+                    .where(SlotInterviewers.slotId == slot.id)
+                )
+                .scalars()
+                .all()
+            ]
+            location = (
+                f"{slot.location}, аудитория {slot.room}"
+                if slot.room
+                else f"{slot.location} — аудиторию сообщим дополнительно"
             )
-            .scalars()
-            .all()
-        ]
-        interview_info = {
-            "startsAt": slot.startsAt,
-            "endsAt": slot.endsAt,
-            "location": place_line(slot.location, slot.room) or slot.location,
-            "interviewers": interviewers,
-        }
+            interview_info = {
+                "startsAt": slot.startsAt,
+                "endsAt": slot.endsAt,
+                "location": location,
+                "interviewers": interviewers,
+            }
     season_data = current_season(session)
+    task_kind = "APPLICATION" if stage == "APPLICATION" else "HOMEWORK"
     task_text = None
     if season_data is not None:
         for stage_row in cast(list[dict[str, Any]], season_data.get("stages") or []):
-            if _val(stage_row.get("kind")) == stage:
+            if _val(stage_row.get("kind")) == task_kind:
                 task_text = stage_row.get("description")
                 break
     card = {
@@ -704,46 +834,45 @@ def staff_application_page(
         "hasTelegram": person.telegramId is not None,
         "submittedAt": app.submittedAt,
         "missedAssessment": missed,
-        "task": task_text if stage != "APPLICATION" else None,
-        "homeworkTasks": homework_tasks if stage != "APPLICATION" else [],
-        "submissions": submissions_out if stage != "APPLICATION" else [],
-        "interview": interview_info if stage == "INTERVIEW" else None,
+        "task": task_text,
+        "homeworkTasks": homework_tasks,
+        "submissions": submissions_out,
+        "interview": interview_info,
         "profile": {
-            "lastName": app.lastName or person.lastName,
-            "firstName": app.firstName or person.firstName,
-            "middleName": app.middleName or person.middleName,
-            "studentId": app.studentId or person.studentId,
+            "lastName": app.lastName,
+            "firstName": app.firstName,
+            "middleName": app.middleName,
+            "studentId": app.studentId,
         },
         "questions": questions,
         "criteria": criteria,
         "markers": markers,
         "reviews": reviews_out,
     }
-    guide = None
-    if stage == "INTERVIEW" and (can(actor, "applications.review") or actor.is_owner):
-        guide = interview_guide.load_guide(session, season_id, app.id, actor.id)
+    guide = interview_guide.load_guide(session, season_id, app.id, actor.id) if stage == "INTERVIEW" else None
     history = load_review_history(session, app.id, season_id, actor)
     history_data = history if isinstance(history, dict) else {"stages": []}
-    colleagues = _staff_people(session, "applications.review")
-    for colleague in colleagues:
-        assigned = session.execute(
-            select(func.count())
-            .select_from(Reviews)
-            .where(Reviews.reviewerId == colleague["id"], Reviews.releasedAt.is_(None))
-        ).scalar_one()
-        colleague["load"] = f"{int(assigned)} из 5"
-    scope = request.query_params.get("from", "all" if view_all else "mine")
-    if scope not in ("mine", "all"):
+    can_review = can(actor, "applications.review")
+    can_assign = can(actor, "applications.assign")
+    colleagues = admin_access.colleagues(session, season_id) if can_review else []
+    reviewers = _reviewers_with_load(session, season_id) if can_assign else []
+    raw_from = request.query_params.get("from", "mine")
+    if raw_from == "mine" and assigned_to_me:
+        scope = "mine"
+    elif can(actor, "applications.view_all"):
         scope = "all"
+    else:
+        scope = "mine"
+    prev_id, next_id = _neighbours(session, actor, season_id, app.id, stage, scope)
     data = {
         "card": card,
         "stage": stage,
-        "canEdit": mine is not None,
-        "canAssign": actor.is_owner or can(actor, "applications.assign"),
+        "canEdit": may_review,
+        "canAssign": can_assign,
         "scope": scope,
         "guide": guide,
-        "prev": None,
-        "next": None,
+        "prev": prev_id,
+        "next": next_id,
     }
     return _render(
         "staff/applications/[id].html.j2",
@@ -752,9 +881,10 @@ def staff_application_page(
             "data": data,
             "history": history_data,
             "colleagues": colleagues,
-            "reviewers": colleagues,
+            "reviewers": reviewers,
             "can_message": can(actor, "messages.reply"),
             "can_manage_interviews": can(actor, "interviews.manage"),
+            "can_review": can_review,
             "current_path": request.url.path,
         },
     )
@@ -766,57 +896,21 @@ def staff_application_page(
 
 
 def _assessment_overview(session: Session, actor: CurrentUser, season_id: str) -> dict[str, Any]:
-    overview = load_overview(session, season_id)
-    groups = (
-        session.execute(
-            select(AssessmentGroups).where(AssessmentGroups.seasonId == season_id).order_by(AssessmentGroups.title)
-        )
-        .scalars()
-        .all()
-    )
-    group_rows = []
-    for group in groups:
-        experts_users = list(
-            session.execute(
-                select(Users)
-                .join(t_assessment_experts, t_assessment_experts.c.userId == Users.id)
-                .where(t_assessment_experts.c.groupId == group.id)
-            )
-            .scalars()
-            .all()
-        )
-        members = list(
-            session.execute(select(AssessmentMembers.applicationId).where(AssessmentMembers.groupId == group.id))
-            .scalars()
-            .all()
-        )
-        done = 0
-        if members:
-            done_reviews = (
-                session.execute(
-                    select(Reviews.applicationId).where(
-                        Reviews.applicationId.in_(members),
-                        Reviews.stageKind == "ASSESSMENT",
-                        Reviews.reviewerId.in_([u.id for u in experts_users] or [""]),
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            done = len(set(done_reviews))
-        group_rows.append(
-            {
-                "id": group.id,
-                "sessionId": group.sessionId,
-                "title": group.title,
-                "faculty": group.faculty,
-                "experts": [{"id": u.id, "name": display_name(u)} for u in experts_users],
-                "members": len(members),
-                "done": done,
-            }
-        )
-    for row in cast(list[dict[str, Any]], overview.get("sessions") or []):
-        row["groups"] = [g for g in group_rows if g["sessionId"] == row["id"]]
+    manage = can(actor, "applications.assign")
+    view_all = manage or can(actor, "applications.view_all")
+    overview = load_overview(session, season_id, None if view_all else actor.id)
+    season = current_season(session)
+    stage_info: dict[str, Any] | None = None
+    if season is not None:
+        for stage in cast(list[dict[str, Any]], season.get("stages") or []):
+            if _val(stage.get("kind")) == "ASSESSMENT":
+                stage_info = {
+                    "title": stage.get("title"),
+                    "state": stage.get("state"),
+                    "opensAt": stage.get("opensAt"),
+                    "closesAt": stage.get("closesAt"),
+                }
+                break
     criteria_count = session.execute(
         select(func.count())
         .select_from(Criteria)
@@ -824,11 +918,13 @@ def _assessment_overview(session: Session, actor: CurrentUser, season_id: str) -
     ).scalar_one()
     overview.update(
         {
-            "manage": can(actor, "applications.assign"),
-            "viewAll": actor.is_owner or can(actor, "applications.view_all"),
+            "manage": manage,
+            "viewAll": view_all,
             "me": actor.id,
             "year": _season_year(session),
+            "stage": stage_info,
             "criteria": int(criteria_count),
+            "experts": assessment_experts(session) if manage else [],
         }
     )
     return overview
@@ -843,6 +939,8 @@ def staff_assessment_page(
     blocked, actor, base = _guard(request, session, user)
     if blocked is not None or actor is None:
         return cast(Response, blocked)
+    if not can(actor, "applications.assign") and not can(actor, "applications.review"):
+        return _error(request, session, actor, 403, "Центр оценки — для мастеров отбора и распределяющих.")
     season_id = _season_id(session)
     if season_id is None:
         return _error(request, session, actor, 404, "Сезон ещё не заведён.")
@@ -926,175 +1024,18 @@ def staff_assessment_session_page(
     season_id = _season_id(session)
     if season_id is None:
         return _error(request, session, actor, 404, "Сезон ещё не заведён.")
-    slot = session.execute(
-        select(AssessmentSessions).where(AssessmentSessions.id == session_id, AssessmentSessions.seasonId == season_id)
-    ).scalar_one_or_none()
-    if slot is None:
+    manage = can(actor, "applications.assign")
+    if not manage and not can(actor, "applications.view_all"):
+        return _error(
+            request,
+            session,
+            actor,
+            403,
+            "Страница сбора — для распределяющих. Ваши подгруппы — в «Центре оценки».",
+        )
+    data = load_session_staff_page(session, season_id, session_id, manage)
+    if data is None:
         return _error(request, session, actor, 404, "Сбор не найден.")
-    groups_rows = list(
-        session.execute(
-            select(AssessmentGroups).where(AssessmentGroups.sessionId == slot.id).order_by(AssessmentGroups.title)
-        )
-        .scalars()
-        .all()
-    )
-    member_map: dict[str, str] = {}
-    for member in (
-        session.execute(
-            select(AssessmentMembers).where(AssessmentMembers.groupId.in_([g.id for g in groups_rows] or [""]))
-        )
-        .scalars()
-        .all()
-    ):
-        member_map[member.applicationId] = member.groupId
-    invite_rows = session.execute(
-        select(AssessmentInvites, Applications, Users)
-        .join(Applications, Applications.id == AssessmentInvites.applicationId)
-        .join(Users, Users.id == Applications.userId)
-        .where(AssessmentInvites.sessionId == slot.id)
-        .order_by(Users.lastName, Users.firstName)
-    ).all()
-    submissions_by_app: dict[str, str] = {}
-    if invite_rows:
-        for sub in (
-            session.execute(
-                select(Submissions).where(
-                    Submissions.applicationId.in_([app.id for _i, app, _u in invite_rows]),
-                    Submissions.stageKind == "HOMEWORK",
-                    Submissions.replacedAt.is_(None),
-                )
-            )
-            .scalars()
-            .all()
-        ):
-            submissions_by_app[sub.applicationId] = sub.text or ""
-    answers: dict[str, list[dict[str, Any]]] = {"going": [], "reserve": [], "cant": [], "silent": []}
-    for invite, app, person in invite_rows:
-        answer = _val(invite.answer) if invite.answer is not None else None
-        bucket = {"GOING": "going", "RESERVE": "reserve", "CANT": "cant"}.get(str(answer), "silent")
-        person_row = {
-            "applicationId": app.id,
-            "name": " ".join(part for part in (app.lastName, app.firstName, app.middleName) if part) or "Без имени",
-            "faculty": person.faculty,
-            "answer": answer,
-            "attended": invite.attended,
-            "groupId": member_map.get(app.id),
-            "homeworkLinks": homework_links(submissions_by_app.get(app.id)),
-        }
-        answers[bucket].append(person_row)
-    all_people = [p for items in answers.values() for p in items]
-    counts = {
-        "invited": len(invite_rows),
-        "going": len(answers["going"]),
-        "reserve": len(answers["reserve"]),
-        "cant": len(answers["cant"]),
-        "silent": len(answers["silent"]),
-    }
-    people_by_app = {p["applicationId"]: p for p in all_people}
-    groups_out = []
-    assigned_ids: set[str] = set()
-    for group in groups_rows:
-        experts = list(
-            session.execute(
-                select(Users)
-                .join(t_assessment_experts, t_assessment_experts.c.userId == Users.id)
-                .where(t_assessment_experts.c.groupId == group.id)
-            )
-            .scalars()
-            .all()
-        )
-        people = [p for p in all_people if member_map.get(p["applicationId"]) == group.id]
-        assigned_ids.update(p["applicationId"] for p in people)
-        done_members = 0
-        if people:
-            done_rows = (
-                session.execute(
-                    select(Reviews.applicationId).where(
-                        Reviews.applicationId.in_([p["applicationId"] for p in people]),
-                        Reviews.stageKind == "ASSESSMENT",
-                        Reviews.reviewerId.in_([u.id for u in experts] or [""]),
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            done_members = len(set(done_rows))
-        groups_out.append(
-            {
-                "id": group.id,
-                "title": group.title,
-                "faculty": group.faculty,
-                "experts": [{"id": u.id, "name": display_name(u)} for u in experts],
-                "people": people,
-                "members": len(people),
-                "done": done_members,
-            }
-        )
-    unassigned = [p for p in all_people if p["applicationId"] not in assigned_ids]
-    no_faculty_rows = session.execute(
-        select(Applications, Users)
-        .join(Users, Users.id == Applications.userId)
-        .where(
-            Applications.seasonId == season_id,
-            Applications.status == "SUBMITTED",
-            Users.faculty.is_(None),
-        )
-    ).all()
-    invited_ids = {app.id for _i, app, _u in invite_rows}
-    no_faculty = [
-        {
-            "applicationId": app.id,
-            "name": " ".join(part for part in (app.lastName, app.firstName, app.middleName) if part) or "Без имени",
-        }
-        for app, _person in no_faculty_rows
-        if app.id not in invited_ids
-    ]
-    targets = [
-        {"id": s.id, "title": s.title, "startsAt": s.startsAt, "reserve": s.reserve}
-        for s in session.execute(
-            select(AssessmentSessions)
-            .where(AssessmentSessions.seasonId == season_id)
-            .order_by(AssessmentSessions.startsAt)
-        )
-        .scalars()
-        .all()
-    ]
-    from app.domain.assessment.rules import place_changed, place_of
-
-    stale = False
-    if slot.invitedAt is not None:
-        stale = place_changed(
-            slot.invited,
-            place_of({"building": slot.building, "room": slot.room, "startsAt": slot.startsAt, "note": slot.note}),
-        )
-    session_payload = {
-        "id": slot.id,
-        "title": slot.title,
-        "building": slot.building,
-        "room": slot.room,
-        "startsAt": slot.startsAt,
-        "note": slot.note,
-        "faculties": slot.faculties or [],
-        "reserve": slot.reserve,
-        "capacity": slot.capacity,
-        "occupied": len(answers["going"]),
-        "invitedAt": slot.invitedAt,
-        "stale": stale,
-        "counts": counts,
-    }
-    data = {
-        "manage": can(actor, "applications.assign"),
-        "experts": _staff_people(session, None),
-        "targets": targets,
-        "page": {
-            "session": session_payload,
-            "answers": answers,
-            "groups": groups_out,
-            "unassigned": unassigned,
-            "noFaculty": no_faculty,
-        },
-    }
-    del people_by_app
     return _render("staff/assessment/session/[id].html.j2", {**base, "data": data})
 
 
@@ -1111,107 +1052,28 @@ def staff_assessment_group_page(
     season_id = _season_id(session)
     if season_id is None:
         return _error(request, session, actor, 404, "Сезон ещё не заведён.")
-    group = session.get(AssessmentGroups, group_id)
-    if group is None or group.seasonId != season_id:
-        return _error(request, session, actor, 404, "Подгруппа не найдена.")
-    experts_users = list(
+    is_expert = (
         session.execute(
-            select(Users)
-            .join(t_assessment_experts, t_assessment_experts.c.userId == Users.id)
-            .where(t_assessment_experts.c.groupId == group.id)
-        )
-        .scalars()
-        .all()
-    )
-    expert_ids = {u.id for u in experts_users}
-    is_expert = actor.id in expert_ids
-    manage = can(actor, "applications.assign")
-    view_all = actor.is_owner or can(actor, "applications.view_all")
-    if not (is_expert or manage or view_all or can(actor, "applications.review")):
-        return _error(request, session, actor, 403, "Эта подгруппа вам недоступна.")
-    try:
-        notes_raw = load_notes(session, season_id, group.id)
-    except GroupError:
-        notes_raw = {"tasks": [], "members": [], "experts": [], "taskNotes": [], "groupNotes": []}
-    members_rows = session.execute(
-        select(AssessmentMembers, Applications, Users)
-        .join(Applications, Applications.id == AssessmentMembers.applicationId)
-        .join(Users, Users.id == Applications.userId)
-        .where(AssessmentMembers.groupId == group.id)
-        .order_by(Users.lastName, Users.firstName)
-    ).all()
-    criteria = _criteria_dicts(session, season_id, "ASSESSMENT")
-    markers = _markers_dicts(session, season_id, "ASSESSMENT")
-    member_ids = [app.id for _m, app, _u in members_rows]
-    review_rows = (
-        list(
-            session.execute(
-                select(Reviews)
-                .where(Reviews.applicationId.in_(member_ids or [""]), Reviews.stageKind == "ASSESSMENT")
-                .order_by(Reviews.assignedAt)
+            select(t_assessment_experts.c.userId).where(
+                t_assessment_experts.c.groupId == group_id,
+                t_assessment_experts.c.userId == actor.id,
             )
-            .scalars()
-            .all()
-        )
-        if member_ids
-        else []
+        ).scalar_one_or_none()
+        is not None
     )
-    members_out = []
-    for _member, app, _person in members_rows:
-        own = [_old_review(session, r, criteria, actor.id) for r in review_rows if r.applicationId == app.id]
-        members_out.append(
-            {
-                "applicationId": app.id,
-                "name": " ".join(part for part in (app.lastName, app.firstName, app.middleName) if part) or "Без имени",
-                "reviews": own,
-            }
-        )
-    author_ids = {row["authorId"] for row in notes_raw.get("groupNotes", [])} | {
-        row["authorId"] for row in notes_raw.get("taskNotes", [])
-    }
-    columns = []
-    seen: set[str] = set()
-    for person in experts_users:
-        columns.append({"id": person.id, "name": display_name(person), "isMine": person.id == actor.id, "expert": True})
-        seen.add(person.id)
-    for author_id in author_ids | {actor.id}:
-        if author_id in seen:
-            continue
-        author = session.get(Users, author_id)
-        columns.append(
-            {
-                "id": author_id,
-                "name": display_name(author) if author else "Мастер",
-                "isMine": author_id == actor.id,
-                "expert": author_id in expert_ids,
-            }
-        )
-        seen.add(author_id)
-    notes = {
-        "columns": columns,
-        "tasks": notes_raw.get("tasks", []),
-        "taskNotes": notes_raw.get("taskNotes", []),
-        "groupNotes": notes_raw.get("groupNotes", []),
-    }
-    session_row = session.get(AssessmentSessions, group.sessionId) if group.sessionId else None
-    sheet = {
-        "id": group.id,
-        "title": group.title,
-        "session": {"id": session_row.id, "title": session_row.title} if session_row else None,
-        "building": group.building,
-        "room": group.room,
-        "startsAt": group.startsAt,
-        "note": group.note,
-        "experts": [{"id": u.id, "name": display_name(u)} for u in experts_users],
-        "criteria": criteria,
-        "markers": markers,
-        "members": members_out,
-        "notes": notes,
-    }
+    manage = can(actor, "applications.assign")
+    viewer = manage or can(actor, "applications.view_all")
+    if not ((is_expert and can(actor, "applications.review")) or viewer):
+        return _error(request, session, actor, 403, "Эта подгруппа не ваша — её оценивают другие эксперты.")
+    sheet = load_sheet(session, season_id, group_id, actor.id)
+    if sheet is None:
+        return _error(request, session, actor, 404, "Подгруппа не найдена.")
+    members = sheet.get("members") or []
+    selected = request.query_params.get("m") or (members[0]["applicationId"] if members else "")
     data = {"sheet": sheet, "isExpert": is_expert, "manage": manage, "me": actor.id}
     return _render(
         "staff/assessment/[id].html.j2",
-        {**base, "data": data, "selected": request.query_params.get("m") or (member_ids[0] if member_ids else "")},
+        {**base, "data": data, "selected": selected},
     )
 
 
@@ -1417,56 +1279,10 @@ def staff_me_page(
     blocked, actor, base = _guard(request, session, user)
     if blocked is not None or actor is None:
         return cast(Response, blocked)
-    row = session.get(Users, actor.id)
-    if row is None:
+    data = admin_access.staff_me(session, actor)
+    if data is None:
         return _error(request, session, actor, 404, "Человек не найден.")
-    role_rows = (
-        session.execute(select(Roles).join(UserRoles, UserRoles.roleId == Roles.id).where(UserRoles.userId == row.id))
-        .scalars()
-        .all()
-    )
-    work = []
-    for stage in STAGES:
-        assigned = list(
-            session.execute(
-                select(Reviews.id).where(
-                    Reviews.reviewerId == row.id, Reviews.stageKind == stage, Reviews.releasedAt.is_(None)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if not assigned:
-            continue
-        done = len(
-            set(
-                session.execute(select(ReviewScores.reviewId).where(ReviewScores.reviewId.in_(assigned)))
-                .scalars()
-                .all()
-            )
-        )
-        work.append({"stage": stage, "assigned": len(assigned), "done": done})
-    upcoming_interviews = session.execute(
-        select(func.count())
-        .select_from(SlotInterviewers)
-        .join(InterviewSlots, InterviewSlots.id == SlotInterviewers.slotId)
-        .where(SlotInterviewers.userId == row.id, InterviewSlots.startsAt > utcnow())
-    ).scalar_one()
-    data = {
-        "id": row.id,
-        "email": row.email,
-        "firstName": row.firstName,
-        "lastName": row.lastName,
-        "name": actor.name,
-        "avatar": actor.avatar,
-        "isOwner": row.isOwner,
-        "roles": [{"name": r.name, "color": r.color} for r in role_rows],
-        "telegram": {"linked": row.telegramId is not None, "username": row.telegramUsername},
-        "passwordSetAt": row.passwordSetAt,
-        "since": row.createdAt,
-        "work": work,
-        "interviews": int(upcoming_interviews),
-    }
+    data.update({"id": actor.id, "name": actor.name, "avatar": actor.avatar})
     return _render("staff/me.html.j2", {**base, "data": data})
 
 
