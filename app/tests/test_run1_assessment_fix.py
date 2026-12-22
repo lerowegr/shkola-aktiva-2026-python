@@ -884,6 +884,10 @@ def test_group_api_messages_audit_and_member_remove(db: Session) -> None:
         "assessment.member",
     }
 
+    missing_group = client.post("/api/staff/assessment/member", json={"applicationId": application.id})
+    assert missing_group.status_code == 200
+    assert missing_group.json() == {"ok": False, "message": "Заполните обязательное поле."}
+
     # Приглашение не занимает место и не меняет ответ кандидата.
     _, candidate = _candidate(db, season, faculty="ЮФ", name="Приглашённый")
     occupied_before = used_assessment_places(db, slot)

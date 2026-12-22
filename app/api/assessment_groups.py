@@ -67,7 +67,7 @@ class ExpertsBody(BaseModel):
 
 
 class MemberBody(BaseModel):
-    groupId: str | None = Field(None, min_length=1)
+    groupId: str | None = Field(min_length=1)
     applicationId: str = Field(min_length=1)
     remove: bool = False
 
