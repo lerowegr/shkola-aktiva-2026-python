@@ -5,18 +5,20 @@ from __future__ import annotations
 import csv
 import io
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.core.time import msk_day_key, msk_format, utcnow
+from app.core.time import as_utc, msk_day_key, msk_format, utcnow
 from app.domain.notifications.notify import NotifyInput, NotifyOptions, notify
 from app.models import (
     Applications,
     Notifications,
     Participation,
+    Seasons,
     StageDecisions,
     Submissions,
     Users,
@@ -403,25 +405,68 @@ def latest_arrival_poll(session: Session, season_id: str) -> dict[str, Any] | No
     return {"sentAt": last.createdAt, "options": list(_saved_options(last.arrivalOptions)), "recipients": recipients}
 
 
+def arrival_poll_path(notification_id: str) -> str:
+    encoded = quote(notification_id, safe="-_.!~*'()")
+    return f"/cabinet/arrival/{encoded}"
+
+
+def is_arrival_poll_key(key: str | None) -> bool:
+    return bool(key and key.startswith(ARRIVAL_KEY))
+
+
+def participation_notification(key: str | None) -> re.Match[str] | None:
+    return re.match(r"^sha-participation:([a-z0-9-]+):(invite|\d{4}-\d{2}-\d{2})$", key or "")
+
+
+def participation_notification_is_current(
+    session: Session, match: re.Match[str], user_id: str, now: datetime | None = None
+) -> bool:
+    application_id, occurrence = match.group(1), match.group(2)
+    day = msk_day_key(now or utcnow())
+    if occurrence not in ("invite", day):
+        return False
+    found = session.execute(
+        select(func.count())
+        .select_from(Participation)
+        .join(Applications, Applications.id == Participation.applicationId)
+        .join(Seasons, Seasons.id == Applications.seasonId)
+        .join(StageDecisions, StageDecisions.applicationId == Applications.id)
+        .where(
+            Participation.applicationId == application_id,
+            Participation.submittedAt.is_(None),
+            Applications.userId == user_id,
+            Applications.status == "SUBMITTED",
+            Seasons.isCurrent.is_(True),
+            StageDecisions.stageKind == "INTERVIEW",
+            StageDecisions.outcome == "PASSED",
+            StageDecisions.publishedAt.is_not(None),
+        )
+    ).scalar_one()
+    return bool(found)
+
+
 def materialize_participation_reminders(session: Session, now: datetime | None = None) -> int:
-    now = now or utcnow()
+    now = as_utc(now or utcnow()).replace(tzinfo=None)
     day = msk_day_key(now)
-    # 09:00 МСК = 06:00 UTC; время в базе naive UTC.
-    due = datetime(now.year, now.month, now.day, 6, 0)
+    # 09:00 МСК = 06:00 UTC; день берём московский, а не UTC-дату сервера.
+    due = datetime.fromisoformat(f"{day}T09:00:00+03:00").astimezone(UTC).replace(tzinfo=None)
     if now < due:
         return 0
     pending = session.execute(
         select(Participation, Applications, Users)
         .join(Applications, Applications.id == Participation.applicationId)
         .join(Users, Users.id == Applications.userId)
+        .join(Seasons, Seasons.id == Applications.seasonId)
         .join(StageDecisions, StageDecisions.applicationId == Applications.id)
         .where(
             Participation.submittedAt.is_(None),
             Participation.invitedAt < due,
             Applications.status == "SUBMITTED",
+            Seasons.isCurrent.is_(True),
             Users.status == Userstatus.ACTIVE,
             StageDecisions.stageKind == "INTERVIEW",
             StageDecisions.outcome == "PASSED",
+            StageDecisions.publishedAt.is_not(None),
         )
     ).all()
     return notify(

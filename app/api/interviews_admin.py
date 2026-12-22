@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -78,7 +79,16 @@ class ManageBookingBody(BaseModel):
 
 
 class SendAtBody(BaseModel):
-    sendAt: datetime
+    sendAt: AwareDatetime
+
+    @field_validator("sendAt", mode="before")
+    @classmethod
+    def _iso_with_offset(cls, value: Any) -> Any:
+        if not isinstance(value, str) or not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value
+        ):
+            raise ValueError("Укажите дату в формате ISO 8601 с часовым поясом.")
+        return value
 
 
 class GuideQuestionBody(BaseModel):

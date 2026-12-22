@@ -19,11 +19,12 @@ def create_push_sender(
     private_key = (private_key or settings.vapid_private_key or "").strip()
     if not public_key or not private_key:
         return None
-    subject = subject or settings.vapid_subject
+    raw_subject = subject if subject is not None else settings.vapid_subject or ""
+    subject = raw_subject.strip() or "mailto:no-reply@example.com"
     options = {"sub": subject}
 
     def send(target: PushTarget, message: OutgoingMessage) -> None:
-        payload = json.dumps({"title": message.title, "body": message.body, "url": message.url})
+        payload = json.dumps({"title": message.title, "body": message.body, "url": message.url}, ensure_ascii=False)
         try:
             webpush(
                 subscription_info={"endpoint": target.endpoint, "keys": {"p256dh": target.p256dh, "auth": target.auth}},
@@ -33,8 +34,15 @@ def create_push_sender(
                 ttl=24 * 60 * 60,
             )
         except WebPushException as error:
-            response = getattr(error, "response", None)
-            status = getattr(response, "status_code", None)
-            raise PushError(f"Push: {status or 'ошибка'}") from error
+            status = getattr(error, "status_code", None)
+            if status is None:
+                response = getattr(error, "response", None)
+                status = getattr(response, "status_code", None) or getattr(response, "status", None)
+            if status is not None:
+                try:
+                    status = int(status)
+                except (TypeError, ValueError):
+                    status = None
+            raise PushError(f"Push: {status or 'ошибка'}", status_code=status) from error
 
     return send

@@ -257,7 +257,7 @@ def test_interview_api(db: Session) -> None:
     listed = boss.get("/api/staff/interviews")
     assert listed.status_code == 200 and listed.json()["slots"][0]["id"] == slot_id
     preview = boss.get("/api/staff/interviews/invitations")
-    assert preview.status_code == 200 and preview.json()["count"] == 1
+    assert preview.status_code == 200 and preview.json()["invitation"]["count"] == 1
     invited = boss.post("/api/staff/interviews/invite", json={})
     assert invited.json()["ok"] and invited.json()["count"] == 1
 

@@ -117,25 +117,15 @@ def staff_interview_invitations(
     session: Annotated[Session, Depends(get_db)],
     _actor: Annotated[CurrentUser, Depends(require_permission("interviews.manage"))],
 ) -> JSONResponse:
-    ctx = interviews.interview_invite_context(session, require_current_season_id(session))
-    if ctx is None:
-        return JSONResponse({"statusCode": 404, "statusMessage": "Этап собеседования не создан."}, status_code=404)
-    return JSONResponse(
-        json_ready(
-            {
-                "count": len(ctx["people"]),
-                "availableSlots": ctx["availableSlots"],
-                "state": ctx["state"],
-                "opensAt": ctx["opensAt"],
-                "text": ctx["text"],
-            }
-        )
-    )
+    invitation = interviews.preview_invitations(session, require_current_season_id(session))
+    return JSONResponse(json_ready({"invitation": invitation}))
 
 
 @router.post("/api/staff/interviews/invite")
 def staff_interview_invite(
     payload: Annotated[ActionPayload[Empty], Depends(action(Empty))],
-    _actor: Annotated[CurrentUser, Depends(require_permission("interviews.manage"))],
+    actor: Annotated[CurrentUser, Depends(require_permission("interviews.manage"))],
 ) -> dict[str, object]:
-    return interviews.send_interview_invitations(payload.session, require_current_season_id(payload.session), utcnow())
+    return interviews.send_interview_invitations(
+        payload.session, require_current_season_id(payload.session), actor.id, utcnow()
+    )
