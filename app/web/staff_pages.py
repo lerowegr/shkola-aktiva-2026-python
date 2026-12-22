@@ -52,7 +52,6 @@ from app.models import (
     InterviewNotes,
     InterviewSlots,
     Markers,
-    Messages,
     ReviewMarkers,
     Reviews,
     ReviewScores,
@@ -128,37 +127,7 @@ def _has_permission(user: CurrentUser, expression: str | None) -> bool:
 
 
 def _nav(session: Session, user: CurrentUser) -> dict[str, Any]:
-    counts = admin_access.nav_counts(session, user)
-    season = current_season(session)
-    stage_states: dict[str, str] = {}
-    if season is not None:
-        for stage in cast(list[dict[str, Any]], season.get("stages") or []):
-            kind = str(_val(stage.get("kind")))
-            stage_states[kind] = str(stage.get("state") or "upcoming")
-    can_map = {
-        "review": can(user, "applications.review"),
-        "viewAll": can(user, "applications.view_all"),
-        "assign": can(user, "applications.assign"),
-        "stages": can(user, "stages.manage"),
-        "messages": can(user, "messages.reply"),
-        "decide": can(user, "applications.decide"),
-        "interviews": can(user, "interviews.manage"),
-        "dashboards": can(user, "dashboards.view"),
-        "roles": can(user, "roles.manage"),
-        "forms": can(user, "forms.manage"),
-        "broadcast": can(user, "notifications.broadcast"),
-        "audit": can(user, "audit.view"),
-        "team": can(user, "users.manage"),
-        "content": can(user, "content.manage"),
-    }
-    return {
-        "todo": int(counts.get("review") or 0),
-        "homeworkTodo": 0,
-        "assessmentTodo": 0,
-        "messages": int(counts.get("messages") or 0),
-        "stages": stage_states,
-        "can": can_map,
-    }
+    return admin_access.staff_nav(session, user)
 
 
 def _base_context(request: Request, session: Session, user: CurrentUser) -> dict[str, Any]:
@@ -1425,98 +1394,13 @@ def staff_messages_page(
         return _error(request, session, actor, 404, "Сезон ещё не заведён.")
     q = request.query_params.get("q", "")
     thread_id = request.query_params.get("thread", "")
-    threads = messages_service.staff_threads(session, season_id)
-    rows = []
-    unread_count = 0
-    needle = q.strip().casefold()
-    for thread in threads:
-        person = session.get(Users, thread.get("candidateId"))
-        if person is None:
-            continue
-        name = thread.get("name", "Без имени")
-        if (
-            needle
-            and needle not in str(name).casefold()
-            and needle not in str(person.telegramUsername or "").casefold()
-        ):
-            continue
-        last = session.execute(
-            select(Messages).where(Messages.threadId == thread["id"]).order_by(Messages.createdAt.desc()).limit(1)
-        ).scalar_one_or_none()
-        app = session.execute(
-            select(Applications).where(Applications.seasonId == season_id, Applications.userId == person.id).limit(1)
-        ).scalar_one_or_none()
-        unread = bool(thread.get("unread"))
-        if unread:
-            unread_count += 1
-        rows.append(
-            {
-                "id": thread["id"],
-                "name": name,
-                "initials": ((person.firstName or "")[:1] + (person.lastName or "")[:1]).upper() or "?",
-                "telegramUsername": person.telegramUsername,
-                "applicationStatus": str(_val(app.status)).lower() if app else "none",
-                "lastText": last.text if last else str(thread.get("lastMessage") or ""),
-                "lastAuthor": _val(last.author) if last else "CANDIDATE",
-                "lastMessageAt": thread.get("lastMessageAt"),
-                "unread": unread,
-            }
-        )
-    thread_data = None
-    if thread_id:
-        raw_thread = messages_service.staff_thread(session, season_id, thread_id)
-        if raw_thread is not None:
-            candidate = raw_thread.get("candidate") or {}
-            person = session.get(Users, candidate.get("id")) if candidate.get("id") else None
-            app = None
-            if person is not None:
-                app = session.execute(
-                    select(Applications)
-                    .where(Applications.seasonId == season_id, Applications.userId == person.id)
-                    .limit(1)
-                ).scalar_one_or_none()
-            author_ids = {
-                m.authorId
-                for m in session.execute(select(Messages).where(Messages.threadId == thread_id)).scalars().all()
-                if m.authorId
-            }
-            authors = {
-                u.id: display_name(u)
-                for u in session.execute(select(Users).where(Users.id.in_(author_ids or {""}))).scalars().all()
-            }
-            raw_messages = (
-                session.execute(select(Messages).where(Messages.threadId == thread_id).order_by(Messages.createdAt))
-                .scalars()
-                .all()
-            )
-            msgs = []
-            for m in raw_messages:
-                author = _val(m.author)
-                msgs.append(
-                    {
-                        "id": m.id,
-                        "author": author,
-                        "authorName": authors.get(
-                            m.authorId or "", "Бот" if author == "BOT" else ("Вы" if author == "STAFF" else "")
-                        ),
-                        "text": m.text,
-                        "via": _val(m.via),
-                        "createdAt": m.createdAt,
-                    }
-                )
-            thread_data = {
-                "id": raw_thread["id"],
-                "name": candidate.get("name", "Без имени"),
-                "telegramUsername": candidate.get("telegramUsername"),
-                "hasTelegram": bool(person is not None and person.telegramId is not None),
-                "application": {"id": app.id, "status": str(_val(app.status))} if app else None,
-                "messages": msgs,
-            }
+    listing = messages_service.list_threads(session, season_id, q)
+    thread_data = messages_service.staff_thread(session, thread_id, actor.id) if thread_id else None
     return _render(
         "staff/messages.html.j2",
         {
             **base,
-            "list": {"rows": rows, "unread": unread_count},
+            "list": listing,
             "thread_id": thread_id,
             "thread": thread_data,
             "q": q,
@@ -1630,7 +1514,7 @@ def staff_admin_people(
         return cast(Response, blocked)
     q = request.query_params.get("q", "")
     scope = request.query_params.get("scope", "staff")
-    raw = admin_access.search_people(session, q)
+    raw = admin_access.search_people(session, q, scope if scope in ("staff", "all") else "staff")
     season_id = _season_id(session)
     people = []
     for item in raw:
@@ -1893,15 +1777,15 @@ def staff_admin_audit(
     if blocked is not None or actor is None:
         return cast(Response, blocked)
     group = request.query_params.get("group", "")
-    data = admin_access.list_audit(session, action=group)
+    data = admin_access.list_audit(session, group=group)
     rows = []
     for row in data["rows"]:
         meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
         rows.append(
             {
                 **row,
-                "label": _ACTION_LABELS.get(str(row.get("action")), str(row.get("action"))),
-                "subject": None,
+                "label": admin_access.audit_label(str(row.get("action"))),
+                "subject": row.get("subject"),
                 "meta": meta,
             }
         )

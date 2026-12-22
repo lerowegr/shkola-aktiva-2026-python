@@ -95,6 +95,7 @@ def create_app() -> FastAPI:
     from app.api.cabinet.games import router as cabinet_games_router
     from app.api.cabinet.test import router as cabinet_test_router
     from app.api.decisions import router as decisions_router
+    from app.api.demo import router as demo_router
     from app.api.files import router as files_router
     from app.api.forms import router as forms_router
     from app.api.interviews import router as interviews_router
@@ -103,6 +104,7 @@ def create_app() -> FastAPI:
     from app.api.notifications import router as notifications_router
     from app.api.participation import router as participation_router
     from app.api.profile import router as profile_router
+    from app.api.public import router as public_router
     from app.api.reviews import router as reviews_router
     from app.api.staff.dashboards import router as dashboards_router
     from app.api.staff.decisions_exports import router as decisions_exports_router
@@ -130,6 +132,7 @@ def create_app() -> FastAPI:
     app.include_router(interviews_admin_router)
     app.include_router(messages_router)
     app.include_router(admin_access_router)
+    app.include_router(demo_router)
     app.include_router(admin_site_router)
     app.include_router(admin_broadcast_router)
     app.include_router(admin_quiz_router)
@@ -139,6 +142,7 @@ def create_app() -> FastAPI:
     app.include_router(dashboards_router)
     app.include_router(files_router)
     app.include_router(avatars_router)
+    app.include_router(public_router)
     app.include_router(public_routes_router)
 
     dist = frontend_dist_dir()

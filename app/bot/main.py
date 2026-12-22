@@ -14,7 +14,15 @@ from typing import Any
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    WebAppInfo,
+)
+from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -25,14 +33,38 @@ from app.db.session import get_session_factory
 from app.domain.auth.telegram_init_data import TelegramWebAppUser
 from app.domain.auth.telegram_users import confirm_login_code, link_telegram
 from app.domain.auth.temp_password import issue_temp_password
+from app.domain.interview_admin import interview_export
+from app.domain.interview_bot import (
+    BOT_ANNOUNCEMENT,
+    begin_bot_draft,
+    bot_can_manage_all,
+    bot_conversation,
+    bot_day,
+    bot_review_history,
+    bot_time,
+    bot_slot_title,
+    bot_when,
+    clear_bot_draft,
+    confirm_bot_draft,
+    fill_bot_draft,
+    get_bot_draft,
+    list_bot_slots,
+    load_bot_slot,
+    parse_bot_day,
+    parse_bot_time,
+    preview_bot_announcement,
+    send_bot_announcement,
+)
 from app.domain.interviews import _lock, book_slot, interview_place, load_interview
 from app.domain.messages import receive_from_telegram
 from app.domain.notifications.notify import NotifyInput, NotifyOptions, notify
 from app.domain.participation import can_receive_scan, save_consent_scan
 from app.domain.permissions import can
 from app.domain.users.actor import CurrentUser, load_user
+from app.services.exports.candidate_export import candidate_export_file
 from app.models import (
     Applications,
+    Seasons,
     InterviewBookings,
     InterviewSlots,
     Settings,
@@ -99,16 +131,85 @@ def _keyboard(rows: list[list[tuple[str, str]]]) -> InlineKeyboardMarkup:
 # --- Вход, пароль, привязка ---------------------------------------------------------
 
 
+def _clear_silent(telegram_id: str) -> None:
+    with _session() as session:
+        clear_bot_draft(session, telegram_id)
+
+
+def _entry_keyboard(app_url: str, staff: bool) -> InlineKeyboardMarkup | None:
+    if not app_url.startswith("https://"):
+        return None
+    rows = [
+        [InlineKeyboardButton(text="Пройти тест про ША", web_app=WebAppInfo(url=f"{app_url}/tg?screen=test"))],
+        [InlineKeyboardButton(text="Сайт / личный кабинет", web_app=WebAppInfo(url=f"{app_url}/tg?screen=site"))],
+    ]
+    if staff:
+        rows.append([InlineKeyboardButton(text="Собеседования — меню мастера", callback_data="iv:menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _entry_greeting(app_url: str) -> str:
+    greeting = (
+        "Привет! Это бот Школы Актива 2026.\n\n"
+        "Что хочешь открыть?\n"
+        "• Тест про ША — проверь, насколько хорошо ты знаешь Школу Актива.\n"
+        "• Сайт / личный кабинет — узнай о ША, зарегистрируйся или продолжи участие в отборе.\n\n"
+        "Здесь также приходят новости отбора и ответы организаторов. Есть вопрос — просто напиши его сюда."
+    )
+    if not app_url.startswith("https://"):
+        greeting += f"\n\nТест: {app_url}/tg?screen=test\nСайт: {app_url}/tg?screen=site"
+    return greeting
+
+
+def _can_scan_now(telegram_id: str) -> bool:
+    with _session() as session:
+        return can_receive_scan(session, telegram_id)
+
+
+def _consent_path() -> Path | None:
+    root = Path(__file__).resolve().parents[2]
+    for candidate in (
+        root / "frontend" / "public" / "participation" / "parent-consent.docx",
+        root / ".frontend-dist" / "participation" / "parent-consent.docx",
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+async def _explain_consent(message: Message, app_url: str) -> None:
+    if not message.from_user or message.chat.type != "private":
+        return
+    can_scan = await _run(_can_scan_now, str(message.from_user.id))
+    if not can_scan:
+        await message.answer("Прислать заявление можно после приглашения и до отправки анкеты участника.")
+        return
+    caption = (
+        "Пришли подписанное заявление фото или файлом PDF, JPG или PNG до 8 МБ. "
+        "К фото или файлу добавь подпись «заявление». Затем вернись в анкету: "
+        f"{app_url}/cabinet/participation"
+    )
+    path = _consent_path()
+    if path is not None:
+        await message.answer_document(
+            BufferedInputFile(path.read_bytes(), filename="Заявление для несовершеннолетних.docx"),
+            caption=caption,
+        )
+    else:
+        await message.answer(caption)
+
+
 @router.message(Command("start"))
 async def cmd_start(message: Message, bot: Bot) -> None:
     payload = (message.text or "").partition(" ")[2].strip()
     if not message.from_user or message.chat.type != "private":
         return
+    await _run(_clear_silent, str(message.from_user.id))
     if payload.startswith("login_"):
         code = payload[6:]
         await message.answer(
             "На сайте Школы Актива нажали «Войти через Telegram». Это вы?\n\n"
-            "Если вы сейчас не входили на сайт — нажмите «Нет».",
+            "Если вы сейчас не входили на сайт — нажмите «Нет»: кто-то пытается войти под вашим Telegram.",
             reply_markup=_keyboard([[("Да, это я", f"login:{code}"), ("Нет", "login_no")]]),
         )
         return
@@ -117,26 +218,19 @@ async def cmd_start(message: Message, bot: Bot) -> None:
         reply = await _run(_link, code, _user(message.from_user))
         await message.answer(reply)
         return
-    if payload in ("reset", "parent_consent"):
-        if payload == "reset":
-            await cmd_password(message)
-        else:
-            app_url = get_settings().app_url
-            await message.answer(
-                "Подпиши заявление у родителя или законного представителя и пришли сюда фото или PDF. "
-                f"Оригинал привези на встречу. Анкета: {app_url}/cabinet/participation"
-            )
+    if payload == "reset":
+        await cmd_password(message)
+        return
+    if payload == "parent_consent":
+        await _explain_consent(message, get_settings().app_url)
         return
     app_url = get_settings().app_url
     staff = await _run(_staff_flag, str(message.from_user.id))
-    rows: list[list[tuple[str, str]]] = [[("Открыть сайт", "open_site")]] if False else []
-    keyboard = None
-    if staff:
-        keyboard = _keyboard([[("Собеседования — меню мастера", "iv:menu")]])
-    text = (
-        "Школа Актива 2026.\n\n"
-        "Это бот входа, сообщений и собеседований. Вопрос организаторам — обычным сообщением.\n"
-        "!собес — записаться на собеседование." + ("\n\n/help — собеседования прямо здесь." if staff else "")
+    keyboard = _entry_keyboard(app_url, staff)
+    text = _entry_greeting(app_url) + (
+        "\n\n/help — собеседования прямо здесь, без сайта."
+        if staff
+        else "\n\n!собес — записаться или один раз перезаписаться на собеседование прямо в боте."
     )
     await message.answer(text, reply_markup=keyboard)
 
@@ -164,25 +258,35 @@ def _staff_flag(telegram_id: str) -> bool:
 async def cmd_password(message: Message) -> None:
     if not message.from_user or message.chat.type != "private":
         return
-    result = await _run(_issue_temp, str(message.from_user.id))
-    await message.answer(result)
+    await _run(_clear_silent, str(message.from_user.id))
+    result = await _run(_issue_temp, str(message.from_user.id), get_settings().app_url)
+    markup = None
+    app_url = get_settings().app_url
+    if app_url.startswith("https://") and result.startswith("Временный пароль:"):
+        markup = InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text="Открыть сайт", url=f"{app_url}/login")]]
+        )
+    await message.answer(result, reply_markup=markup)
 
 
-def _issue_temp(telegram_id: str) -> str:
+def _issue_temp(telegram_id: str, app_url: str = "") -> str:
+    app_url = app_url or get_settings().app_url
     with _session() as session:
         result = issue_temp_password(session, telegram_id)
         if not result.ok:
             return {
-                "no_account": "Аккаунта с этим Telegram пока нет. Зарегистрируйтесь через Telegram на сайте.",
-                "no_credentials": "У вас ещё нет логина и пароля — их задают при знакомстве на сайте.",
+                "no_account": f"Аккаунта с этим Telegram пока нет. Зарегистрируйтесь через Telegram на сайте: {app_url}/login",
+                "no_credentials": f"У вас ещё нет логина и пароля — их задают при знакомстве на сайте. Войдите через Telegram: {app_url}/login",
                 "blocked": "Доступ закрыт. Если это ошибка — напишите организаторам.",
             }.get(result.reason, "Не получилось выдать пароль.")
         session.commit()
-        until = _when(result.expires_at or utcnow())
+        until = bot_when(result.expires_at or utcnow())
+        tab = "Организаторам" if result.staff else "Участникам"
         return (
             f"Временный пароль: {result.password}\n"
             f"{'Почта' if '@' in result.sign_in else 'Логин'}: {result.sign_in}\n\n"
-            f"Действует до {until} (МСК). Войдите на сайте — сразу после входа сайт попросит придумать новый пароль.\n\n"
+            f"Действует до {until} (МСК). Войдите на сайте во вкладке «{tab}» — "
+            "сразу после входа сайт попросит придумать новый пароль.\n\n"
             "Если пароль просили не вы — ничего не делайте: старый пароль продолжает работать."
         )
 
@@ -221,156 +325,116 @@ async def cb_login_no(callback: CallbackQuery) -> None:
 # --- Мастер: меню, список, карточка, сообщение -------------------------------------
 
 
-def _list_text(telegram_id: str, day: str, page: int = 0) -> tuple[str, InlineKeyboardMarkup]:
+def _full_name_app(app: dict[str, Any]) -> str:
+    return (
+        " ".join(str(part) for part in (app.get("lastName"), app.get("firstName"), app.get("middleName")) if part)
+        or "Без имени"
+    )
+
+
+def _season_id(session: Session) -> str | None:
+    return session.execute(select(Seasons.id).where(Seasons.isCurrent.is_(True)).limit(1)).scalar_one_or_none()
+
+
+def _menu_view(telegram_id: str) -> tuple[str, InlineKeyboardMarkup]:
     with _session() as session:
         actor = _actor(session, telegram_id)
         if not _is_staff(actor):
-            return "Раздел доступен мастерам с привязанным Telegram.", _keyboard([])
+            return (
+                "Есть вопрос организаторам — напишите его сюда. Сайт и личный кабинет доступны через /start.",
+                _keyboard([]),
+            )
         assert actor is not None
-        manage = _can_manage(actor)
-        start = datetime.fromisoformat(f"{day}T00:00:00+03:00").astimezone(UTC).replace(tzinfo=None)
-        rows = (
-            session.execute(
-                select(InterviewSlots)
-                .join(SlotInterviewers, SlotInterviewers.slotId == InterviewSlots.id)
-                .where(
-                    SlotInterviewers.userId == actor.id if not manage else SlotInterviewers.userId.is_not(None),
-                    InterviewSlots.archivedAt.is_(None),
-                    InterviewSlots.startsAt >= start,
-                    InterviewSlots.startsAt < start + timedelta(days=1),
-                    InterviewSlots.seasonId.in_(select(Applications.seasonId).where(Applications.userId == actor.id))
-                    if False
-                    else InterviewSlots.seasonId.is_not(None),
-                )
-                .order_by(InterviewSlots.startsAt)
-            )
-            .scalars()
-            .all()
-        )
-        # Для управляющего — все слоты дня, для мастера — только свои.
+        clear_bot_draft(session, telegram_id)
+        manage = bot_can_manage_all(actor)
+        rows: list[list[tuple[str, str]]] = [
+            [("Сегодня", f"iv:list:{bot_day()}:0"), ("Завтра", f"iv:list:{bot_day(offset=1)}:0")]
+        ]
         if manage:
-            rows = (
-                session.execute(
-                    select(InterviewSlots)
-                    .where(
-                        InterviewSlots.archivedAt.is_(None),
-                        InterviewSlots.startsAt >= start,
-                        InterviewSlots.startsAt < start + timedelta(days=1),
-                    )
-                    .order_by(InterviewSlots.startsAt)
-                )
-                .scalars()
-                .all()
+            rows.append([("Выбрать дату — все мастера", "iv:day")])
+            rows.append([("Выгрузить всех кандидатов", "iv:export-candidates")])
+            rows.append([("Сообщить о записи через бот", "iv:announce-preview")])
+        text = (
+            f"{'Собеседования всех мастеров' if manage else 'Мои собеседования'}\n\n"
+            "Выберите день. В карточке можно написать участнику и изменить время или место. "
+            "Всё время — московское. /cancel — отменить ввод."
+            + ("\n!выгрузка — Excel всех собеседований." if manage else "")
+        )
+        return text, _keyboard(rows)
+
+
+def _list_text(telegram_id: str, day: str, page: int = 0) -> tuple[str, InlineKeyboardMarkup]:
+    with _session() as session:
+        result = list_bot_slots(session, telegram_id, day, page)
+        if result is None:
+            return "Расписание недоступно. Проверьте дату и доступ в кабинете организатора.", _keyboard(
+                [[("Меню", "iv:menu")]]
             )
-        total = len(rows)
-        chunk = rows[page * 8 : (page + 1) * 8]
-        buttons: list[list[tuple[str, str]]] = []
-        for slot in chunk:
-            booking = session.execute(
-                select(InterviewBookings, Applications)
-                .join(Applications, Applications.id == InterviewBookings.applicationId)
-                .where(InterviewBookings.slotId == slot.id, InterviewBookings.cancelledAt.is_(None))
-            ).first()
-            name = "Свободно"
-            if booking:
-                app = booking[1]
-                name = " ".join(p for p in (app.lastName, app.firstName) if p) or "Кандидат"
-            buttons.append([(f"{_short(slot.startsAt)} · {name}"[:60], f"iv:slot:{slot.id}")])
+        actor = result["actor"]
+        clear_bot_draft(session, telegram_id)
+        rows: list[list[tuple[str, str]]] = []
+        for slot in result["slots"]:
+            candidate = _full_name_app(slot["bookings"][0]["application"]) if slot["bookings"] else "Свободно"
+            rows.append([(f"{bot_time(slot['startsAt'])} · {candidate}"[:55], f"iv:slot:{slot['id']}")])
         nav: list[tuple[str, str]] = []
         if page > 0:
             nav.append(("← Назад", f"iv:list:{day}:{page - 1}"))
-        if (page + 1) * 8 < total:
+        if (page + 1) * 8 < result["total"]:
             nav.append(("Далее →", f"iv:list:{day}:{page + 1}"))
         if nav:
-            buttons.append(nav)
-        buttons.append([("Меню", "iv:menu")])
-        return f"Собеседования на {day.split('-')[2]}.{day.split('-')[1]}\nСлотов: {total}", _keyboard(buttons)
+            rows.append(nav)
+        rows.append([("Меню", "iv:menu")])
+        title = f"{'Все собеседования' if bot_can_manage_all(actor) else 'Мои собеседования'} на {day.split('-')[2]}.{day.split('-')[1]}.{day.split('-')[0]}"
+        text = f"{title}\nВсего: {result['total']}. Страница {page + 1}. Время — МСК." + (
+            "\nНа этот день слотов нет." if not result["total"] else "\nВыберите встречу:"
+        )
+        return text, _keyboard(rows)
 
 
 def _slot_card(telegram_id: str, slot_id: str) -> tuple[str, InlineKeyboardMarkup]:
     with _session() as session:
         actor = _actor(session, telegram_id)
-        if not _is_staff(actor):
-            return "Доступ закрыт.", _keyboard([])
+        slot = load_bot_slot(session, telegram_id, slot_id)
+        if not _is_staff(actor) or slot is None:
+            return "Собеседование недоступно: оно снято или ведёт другой мастер.", _keyboard([[("Меню", "iv:menu")]])
         assert actor is not None
-        slot = session.get(InterviewSlots, slot_id)
-        if slot is None:
-            return "Слот не найден.", _keyboard([[("Меню", "iv:menu")]])
-        manage = _can_manage(actor)
-        mine = (
-            session.execute(
-                select(func.count())
-                .select_from(SlotInterviewers)
-                .where(SlotInterviewers.slotId == slot_id, SlotInterviewers.userId == actor.id)
-            ).scalar_one()
-            > 0
-        )
-        if not manage and not mine:
-            return "Это собеседование другого мастера.", _keyboard([[("Меню", "iv:menu")]])
-        booking = session.execute(
-            select(InterviewBookings, Applications, Users)
-            .join(Applications, Applications.id == InterviewBookings.applicationId)
-            .join(Users, Users.id == Applications.userId)
-            .where(InterviewBookings.slotId == slot_id, InterviewBookings.cancelledAt.is_(None))
-        ).first()
-        lines = [f"{_when(slot.startsAt)}–{_short(slot.endsAt)}", interview_place(slot)]
-        buttons: list[list[tuple[str, str]]] = []
-        if booking:
-            _b, app, user = booking
-            name = " ".join(p for p in (app.lastName, app.firstName, app.middleName) if p) or "Без имени"
-            lines += ["", f"Кандидат: {name}", f"Факультет: {user.faculty or '—'}"]
-            if user.telegramId:
-                buttons.append([("Написать участнику", f"iv:message:{slot_id}")])
-            buttons.append([("Оценки: анкета, ДЗ, ЦО", f"iv:slot:{slot_id}")])
-        else:
-            lines += ["", "Свободно"]
-        if slot.startsAt > utcnow():
-            buttons.append([("Указать аудиторию", f"iv:room:{slot_id}"), ("Изменить корпус", f"iv:location:{slot_id}")])
-        buttons += [[("Обновить", f"iv:slot:{slot_id}")], [("Меню", "iv:menu")]]
-        return "\n".join(lines), _keyboard(buttons)
+        clear_bot_draft(session, telegram_id)
+        rows: list[list[tuple[str, str]]] = []
+        if slot["bookings"]:
+            rows.append([("Оценки: анкета, ДЗ, ЦО", f"iv:reviews:{slot['id']}:0")])
+            if actor.is_owner or "messages.reply" in actor.permissions:
+                if slot["bookings"][0]["application"]["user"].get("telegramId"):
+                    rows.append([("Написать участнику", f"iv:message:{slot['id']}")])
+                rows.append([("Последние сообщения", f"iv:chat:{slot['id']}")])
+        if slot["startsAt"] > utcnow():
+            rows.append([("Изменить время", f"iv:time:{slot['id']}")])
+            rows.append(
+                [("Указать аудиторию", f"iv:room:{slot['id']}"), ("Изменить корпус", f"iv:location:{slot['id']}")]
+            )
+        rows.append([("Обновить карточку", f"iv:slot:{slot['id']}")])
+        rows.append([("Меню", "iv:menu")])
+        return bot_slot_title(slot)[:3800], _keyboard(rows)
 
 
-def _draft_id(actor_id: str) -> str:
-    return f"bot-interview:{actor_id}"
-
-
-def _begin_draft(telegram_id: str, kind: str, slot_id: str) -> str:
+def _begin_draft_message(telegram_id: str, kind: str, slot_id: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
     with _session() as session:
-        actor = _actor(session, telegram_id)
-        if not _is_staff(actor):
-            return "Доступ закрыт."
-        assert actor is not None
-        slot = session.get(InterviewSlots, slot_id)
-        if slot is None:
-            return "Слот не найден."
-        data = {
-            "kind": kind,
-            "slotId": slot_id,
-            "token": secrets.token_hex(6),
-            "expiresAt": (utcnow() + DRAFT_TTL).isoformat(),
-            "value": "",
-        }
-        row = session.get(Settings, _draft_id(actor.id))
-        if row is None:
-            session.add(Settings(id=_draft_id(actor.id), data=data, updatedAt=utcnow()))
-        else:
-            row.data, row.updatedAt = data, utcnow()
-        session.commit()
-        return (
-            "Пришлите текст сообщения участнику. /cancel — отмена."
-            if kind == "message"
-            else "Пришлите аудиторию. /cancel — отмена."
-        )
+        draft = begin_bot_draft(session, telegram_id, kind, slot_id)
+        if draft is None:
+            return "Действие недоступно. Проверьте права и актуальность записи.", _keyboard([])
+        slot = load_bot_slot(session, telegram_id, slot_id) if slot_id else None
+    prompts = {
+        "message": f"Участник: {', '.join(_full_name_app(b['application']) for b in (slot['bookings'] if slot else []))}\nСледующее текстовое сообщение станет черновиком этому участнику. До 3500 символов. Затем подтвердите отправку.",
+        "time": "Введите новое начало: ДД.ММ.ГГГГ ЧЧ:ММ, например 05.11.2026 17:25. Время московское; встреча длится 45 минут. Проверим перерывы и занятость. Участник получит уведомление.",
+        "room": "Введите аудиторию или подробности места (до 100 символов). Дефис - убирает аудиторию. Участник получит уведомление.",
+        "location": "Введите новый корпус/адрес (до 300 символов). Участник получит уведомление.",
+        "day": "Введите дату: ДД.ММ.ГГГГ, например 05.11.2026. Покажу собеседования всех мастеров.",
+    }
+    return prompts[kind], _keyboard([[("Отмена", "iv:cancel")]])
 
 
 def _clear_draft(telegram_id: str) -> str:
     with _session() as session:
-        actor = _actor(session, telegram_id)
-        if actor:
-            row = session.get(Settings, _draft_id(actor.id))
-            if row is not None:
-                session.delete(row)
-                session.commit()
+        clear_bot_draft(session, telegram_id)
     return "Ввод отменён. Сообщение участнику не отправлено. /help — меню."
 
 
@@ -379,207 +443,211 @@ def _fill_and_confirm(telegram_id: str, text: str) -> tuple[str, InlineKeyboardM
         actor = _actor(session, telegram_id)
         if not _is_staff(actor):
             return None
-        assert actor is not None
-        row = session.get(Settings, _draft_id(actor.id))
-        if row is None or not isinstance(row.data, dict):
+        draft = get_bot_draft(session, telegram_id)
+        if draft is None:
             return None
-        draft = dict(row.data)
-        if datetime.fromisoformat(str(draft["expiresAt"])) <= utcnow():
-            session.delete(row)
-            session.commit()
-            return "Черновик истёк. Откройте карточку заново.", _keyboard([[("Меню", "iv:menu")]])
-        limit = 3500 if draft["kind"] == "message" else 100
+        kind = draft["kind"]
+        if kind == "day":
+            return None
+        value = text
+        if kind == "time":
+            at = parse_bot_time(text)
+            if at is None or at <= utcnow():
+                return "Введите будущее время в формате ДД.ММ.ГГГГ ЧЧ:ММ по Москве или /cancel.", _keyboard(
+                    [[("Отмена", "iv:cancel")]]
+                )
+            value = f"{at:%Y-%m-%dT%H:%M:%S}.000Z"
+        limits = {"message": 3500, "room": 100, "location": 300, "time": 100}
+        limit = limits.get(kind, 3500)
         if not text.strip() or len(text) > limit:
-            return f"Введите текст длиной от 1 до {limit} символов или /cancel.", _keyboard([])
-        draft["value"] = text.strip()
-        draft["token"] = secrets.token_hex(6)
-        row.data, row.updatedAt = draft, utcnow()
-        session.commit()
-        slot = session.get(InterviewSlots, str(draft["slotId"]))
-        label = "Отправить сообщение" if draft["kind"] == "message" else "Подтвердить изменение"
-        return (
-            f"{label}\n{_when(slot.startsAt) if slot else ''}\n\n{text[:3500]}",
-            _keyboard([[("Подтвердить", f"iv:ok:{draft['token']}"), ("Отмена", "iv:cancel")]]),
-        )
+            return f"Введите текст длиной от 1 до {limit} символов или /cancel.", _keyboard([[("Отмена", "iv:cancel")]])
+        filled = fill_bot_draft(session, telegram_id, value)
+        slot = load_bot_slot(session, telegram_id, str(draft.get("slotId") or ""))
+        if filled is None or slot is None:
+            return "Действие устарело. /help — начать заново.", _keyboard([[("Меню", "iv:menu")]])
+        candidate = ", ".join(_full_name_app(b["application"]) for b in slot["bookings"]) or "Свободный слот"
+        label = "Отправить сообщение" if kind == "message" else "Подтвердить изменение"
+        preview = f"{label}\n{candidate[:200]}\n{bot_slot_title(slot)[:250]}\n\n{text[:3500]}"
+        return preview, _keyboard([[("Подтвердить", f"iv:ok:{filled['token']}"), ("Отмена", "iv:cancel")]])
 
 
 def _confirm_draft(telegram_id: str, token: str) -> tuple[str, InlineKeyboardMarkup]:
     with _session() as session:
-        _lock(session)
-        actor = _actor(session, telegram_id)
-        if not _is_staff(actor):
-            session.commit()
-            return "Доступ закрыт.", _keyboard([])
-        assert actor is not None
-        row = session.get(Settings, _draft_id(actor.id))
-        if (
-            row is None
-            or not isinstance(row.data, dict)
-            or row.data.get("token") != token
-            or datetime.fromisoformat(str(row.data["expiresAt"])) <= utcnow()
-        ):
-            session.commit()
-            return "Подтверждение устарело. Откройте карточку и начните заново.", _keyboard([[("Меню", "iv:menu")]])
-        draft = dict(row.data)
-        value = str(draft.get("value", "")).strip()
-        slot = session.get(InterviewSlots, str(draft.get("slotId")))
-        if slot is None or not value:
-            session.commit()
-            return "Собеседование изменилось. Откройте карточку заново.", _keyboard([[("Меню", "iv:menu")]])
-        booking = session.execute(
-            select(InterviewBookings, Applications, Users)
-            .join(Applications, Applications.id == InterviewBookings.applicationId)
-            .join(Users, Users.id == Applications.userId)
-            .where(InterviewBookings.slotId == slot.id, InterviewBookings.cancelledAt.is_(None))
-        ).first()
-        if draft["kind"] == "message":
-            if not (actor.is_owner or can(actor, "messages.reply")) or booking is None:
-                session.commit()
-                return "Нет доступного участника или права писать.", _keyboard([[("Меню", "iv:menu")]])
-            _b, app, user = booking
-            if not user.telegramId or user.status != Userstatus.ACTIVE:
-                session.commit()
-                return "У участника нет активного Telegram.", _keyboard([[("Меню", "iv:menu")]])
-            from app.core.audit import write_audit
-            from app.models import Messages, MessageThreads
+        result = confirm_bot_draft(session, telegram_id, token)
+    if result.get("ok") and result.get("slotId"):
+        markup = _keyboard([[("К встрече", f"iv:slot:{result['slotId']}")], [("Меню", "iv:menu")]])
+    else:
+        markup = _keyboard([[("Меню", "iv:menu")]])
+    return str(result.get("message") or ""), markup
 
-            season_id = app.seasonId
-            thread = session.execute(
-                select(MessageThreads).where(
-                    MessageThreads.seasonId == season_id, MessageThreads.candidateId == user.id
-                )
-            ).scalar_one_or_none()
-            if thread is None:
-                thread = MessageThreads(
-                    id=new_cuid(),
-                    seasonId=season_id,
-                    candidateId=user.id,
-                    lastMessageAt=utcnow(),
-                    staffReadAt=utcnow(),
-                    createdAt=utcnow(),
-                )
-                session.add(thread)
-                session.flush()
-            message = Messages(
-                id=new_cuid(),
-                threadId=thread.id,
-                author="STAFF",
-                authorId=actor.id,
-                via="TELEGRAM",
-                text=value,
-                createdAt=utcnow(),
-            )
-            session.add(message)
-            thread.lastMessageAt, thread.staffReadAt = utcnow(), utcnow()
-            write_audit(
-                session,
-                actor_id=actor.id,
-                action="message.reply",
-                entity_type="application",
-                entity_id=app.id,
-                meta={"via": "TELEGRAM", "slotId": slot.id, "messageId": message.id},
-            )
-            session.delete(row)
-            session.commit()
-            notify(
-                session,
-                [
-                    NotifyInput(
-                        user_id=user.id,
-                        category="MESSAGES",
-                        title="Сообщение от Школы Актива",
-                        body=value,
-                        url="/cabinet/messages",
-                        key=f"bot-interview-message:{message.id}",
-                    )
-                ],
-                NotifyOptions(urgent=True),
-            )
-            return "Сообщение отправлено. Участник получит его в Telegram и увидит в кабинете.", _keyboard(
-                [[("К встрече", f"iv:slot:{slot.id}")], [("Меню", "iv:menu")]]
-            )
-        if draft["kind"] == "room":
-            if len(value) > 100:
-                session.commit()
-                return "Аудитория — не длиннее 100 символов.", _keyboard([[("Меню", "iv:menu")]])
-            slot.room = value
-            session.delete(row)
-            write_audit(
-                session,
-                actor_id=actor.id,
-                action="interview.room_update",
-                entity_type="slot",
-                entity_id=slot.id,
-                meta={"room": value},
-            )
-            session.commit()
-            if booking:
-                notify(
-                    session,
-                    [
-                        NotifyInput(
-                            user_id=booking[2].id,
-                            category="SELECTION",
-                            title="Уточнена аудитория собеседования",
-                            body=f"{_when(slot.startsAt)}. {interview_place(slot)}.",
-                            url="/cabinet/interview",
-                            key=f"room:{slot.id}:{int(utcnow().timestamp())}",
-                        )
-                    ],
-                    NotifyOptions(urgent=True),
-                )
-            return "Аудитория сохранена. Участник уведомлён.", _keyboard(
-                [[("К встрече", f"iv:slot:{slot.id}")], [("Меню", "iv:menu")]]
-            )
+
+def _reviews_view(telegram_id: str, slot_id: str, page: int) -> tuple[str, InlineKeyboardMarkup]:
+    with _session() as session:
+        clear_bot_draft(session, telegram_id)
+        history = bot_review_history(session, telegram_id, slot_id)
+    if history is None or page < 0 or page >= len(history["pages"]):
+        return "Оценки недоступны или страница устарела. Откройте встречу заново.", _keyboard([[("Меню", "iv:menu")]])
+    rows: list[list[tuple[str, str]]] = []
+    nav: list[tuple[str, str]] = []
+    if page > 0:
+        nav.append(("← Назад", f"iv:reviews:{slot_id}:{page - 1}"))
+    if page + 1 < len(history["pages"]):
+        nav.append(("Далее →", f"iv:reviews:{slot_id}:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([("К встрече", f"iv:slot:{slot_id}"), ("Меню", "iv:menu")])
+    text = (
+        f"{str(history['name'])[:250]}\nПредыдущие оценки · {page + 1}/{len(history['pages'])}\n\n"
+        f"{history['pages'][page]}"
+    )
+    return text, _keyboard(rows)
+
+
+def _chat_view(telegram_id: str, slot_id: str) -> tuple[str, InlineKeyboardMarkup]:
+    with _session() as session:
+        clear_bot_draft(session, telegram_id)
+        rows = bot_conversation(session, telegram_id, slot_id)
+    if rows is None:
+        text = "Переписка недоступна."
+    elif not rows:
+        text = "Сообщений пока нет."
+    else:
+        text = "\n\n".join(
+            f"{'Организатор' if row['author'] == 'STAFF' else 'Участник'} ({bot_time(row['createdAt'])}): {row['text'][:650]}"
+            for row in rows
+        )[:3800]
+    return text, _keyboard([[("К встрече", f"iv:slot:{slot_id}")]])
+
+
+def _export_meta(telegram_id: str, kind: str) -> dict[str, Any]:
+    with _session() as session:
+        actor = _actor(session, telegram_id)
+        if not _is_staff(actor) or not bot_can_manage_all(actor):
+            return {
+                "ok": False,
+                "message": "Выгрузка доступна только администраторам."
+                if kind == "candidates"
+                else "Выгрузка доступна только администраторам с правом управления собеседованиями.",
+            }
+        season_id = _season_id(session)
+        if season_id is None:
+            return {"ok": False, "message": "Текущий сезон не найден. Обратитесь к организаторам."}
+        clear_bot_draft(session, telegram_id)
+        if kind == "interviews":
+            file = interview_export(session, season_id)
+            return {
+                "ok": True,
+                "seasonId": season_id,
+                "actorId": actor.id,
+                "bytes": file["bytes"],
+                "filename": "sha-interviews.xlsx",
+                "caption": "Расписание собеседований: лист — день, строки — мастера, столбцы — время по Москве.",
+                "meta": {"via": "TELEGRAM", "days": file["days"], "slots": file["slots"]},
+                "message": "",
+            }
+        file = candidate_export_file(session, season_id)
+        return {
+            "ok": True,
+            "seasonId": season_id,
+            "actorId": actor.id,
+            "bytes": file["bytes"],
+            "filename": "sha-candidates.xlsx",
+            "caption": f"Кандидаты текущего сезона: {file['candidates']}. Листы с анкетами, ДЗ, оценками, ЦО, собеседованиями и решениями.",
+            "meta": {"via": "TELEGRAM", "candidates": file["candidates"]},
+            "message": "",
+        }
+
+
+def _write_export_audit(info: dict[str, Any], message_id: int | None) -> None:
+    from app.core.audit import write_audit
+
+    with _session() as session:
+        meta = dict(info["meta"])
+        if message_id is not None:
+            meta["messageId"] = message_id
+        write_audit(
+            session,
+            actor_id=info["actorId"],
+            action="interview.export" if info["filename"].endswith("interviews.xlsx") else "candidate.export",
+            entity_type="season",
+            entity_id=info["seasonId"],
+            meta=meta,
+        )
         session.commit()
-        return "Это действие пока не поддерживается в боте — откройте сайт.", _keyboard([[("Меню", "iv:menu")]])
+
+
+async def _send_export(message: Message, telegram_id: str, kind: str) -> None:
+    info = await _run(_export_meta, telegram_id, kind)
+    if not info.get("ok"):
+        await message.answer(str(info.get("message") or "Выгрузка недоступна."))
+        return
+    sent = await message.answer_document(
+        BufferedInputFile(info["bytes"], filename=info["filename"]),
+        caption=info["caption"],
+    )
+    await _run(_write_export_audit, info, getattr(sent, "message_id", None))
+
+
+def _announce_preview(telegram_id: str) -> tuple[str, InlineKeyboardMarkup] | None:
+    with _session() as session:
+        actor = _actor(session, telegram_id)
+        if not _is_staff(actor) or not bot_can_manage_all(actor):
+            return None
+        season_id = _season_id(session)
+        if season_id is None:
+            return "Текущий сезон не найден.", _keyboard([[("Меню", "iv:menu")]])
+        count = preview_bot_announcement(session, season_id)
+    text = (
+        f"Уведомление о команде !собес получат {count} кандидатов с явкой на ЦО и Telegram. "
+        "Повторно получившим эту отбивку сообщение не отправится.\n\n"
+        "Текст: «Отправь боту !собес и выбери корпус, день и время кнопками. "
+        "Если уже записан, можно один раз перезаписаться до 18:00 накануне»."
+    )
+    return text, _keyboard([[(f"Отправить {count}", "iv:announce-send")], [("Назад", "iv:menu")]])
+
+
+def _announce_send(telegram_id: str) -> tuple[str, InlineKeyboardMarkup]:
+    with _session() as session:
+        actor = _actor(session, telegram_id)
+        if not _is_staff(actor) or not bot_can_manage_all(actor):
+            return "Рассылка доступна только администраторам.", _keyboard([[("Меню", "iv:menu")]])
+        season_id = _season_id(session)
+        if season_id is None:
+            return "Текущий сезон не найден.", _keyboard([[("Меню", "iv:menu")]])
+        count = send_bot_announcement(session, season_id, actor.id)
+    return f"Создано уведомлений: {count}. Доставка в Telegram поставлена в срочную очередь.", _keyboard(
+        [[("Меню", "iv:menu")]]
+    )
 
 
 @router.message(Command("help", "interviews"))
 async def cmd_help(message: Message) -> None:
     if not message.from_user or message.chat.type != "private":
         return
-    staff = await _run(_staff_flag, str(message.from_user.id))
-    if not staff:
-        await message.answer("Раздел доступен действующим мастерам и администраторам с привязанным Telegram.")
-        return
-    await message.answer(
-        "Собеседования · Школа Актива\nВремя московское.",
-        reply_markup=_keyboard(
-            [
-                [
-                    ("Сегодня", f"iv:list:{msk_day_key(utcnow())}:0"),
-                    ("Завтра", f"iv:list:{msk_day_key(utcnow() + timedelta(days=1))}:0"),
-                ],
-                *(
-                    [[("Выбрать дату — все мастера", "iv:day")]]
-                    if await _run(_can_manage_flag, str(message.from_user.id))
-                    else []
-                ),
-                [("Меню", "iv:menu")],
-            ]
-        ),
-    )
+    await _run(_clear_silent, str(message.from_user.id))
+    text_value, markup = await _run(_menu_view, str(message.from_user.id))
+    await message.answer(text_value, reply_markup=markup)
 
 
 def _can_manage_flag(telegram_id: str) -> bool:
     with _session() as session:
-        return _can_manage(_actor(session, telegram_id))
+        actor = _actor(session, telegram_id)
+        return bool(_is_staff(actor) and actor is not None and bot_can_manage_all(actor))
 
 
 @router.message(Command("today"))
 async def cmd_today(message: Message) -> None:
     if message.from_user and message.chat.type == "private":
-        text_value, markup = await _run(_list_text, str(message.from_user.id), msk_day_key(utcnow()), 0)
+        await _run(_clear_silent, str(message.from_user.id))
+        text_value, markup = await _run(_list_text, str(message.from_user.id), bot_day(), 0)
         await message.answer(text_value, reply_markup=markup)
 
 
 @router.message(Command("tomorrow"))
 async def cmd_tomorrow(message: Message) -> None:
     if message.from_user and message.chat.type == "private":
-        text_value, markup = await _run(
-            _list_text, str(message.from_user.id), msk_day_key(utcnow() + timedelta(days=1)), 0
-        )
+        await _run(_clear_silent, str(message.from_user.id))
+        text_value, markup = await _run(_list_text, str(message.from_user.id), bot_day(offset=1), 0)
         await message.answer(text_value, reply_markup=markup)
 
 
@@ -598,29 +666,48 @@ async def cb_staff(callback: CallbackQuery) -> None:
         return
     uid = str(callback.from_user.id)
     data = callback.data
+    if not await _run(_staff_flag, uid):
+        await callback.message.answer("Раздел доступен действующим мастерам и администраторам с привязанным Telegram.")
+        return
     if data in ("iv:menu", "iv:cancel"):
-        staff = await _run(_staff_flag, uid)
-        if not staff:
-            await callback.message.answer(
-                "Раздел доступен действующим мастерам и администраторам с привязанным Telegram."
-            )
+        text_value, markup = await _run(_menu_view, uid)
+        await callback.message.answer(text_value, reply_markup=markup)
+        return
+    if data in ("iv:announce-preview", "iv:announce-send"):
+        if not await _run(_can_manage_flag, uid):
+            await callback.message.answer("Рассылка доступна только администраторам.")
             return
-        await callback.message.answer(
-            "Собеседования · меню",
-            reply_markup=_keyboard(
-                [
-                    [
-                        ("Сегодня", f"iv:list:{msk_day_key(utcnow())}:0"),
-                        ("Завтра", f"iv:list:{msk_day_key(utcnow() + timedelta(days=1))}:0"),
-                    ],
-                    [("Меню", "iv:menu")],
-                ]
-            ),
-        )
+        if data == "iv:announce-preview":
+            result = await _run(_announce_preview, uid)
+            if result is None:
+                await callback.message.answer("Рассылка доступна только администраторам.")
+                return
+            text_value, markup = result
+        else:
+            text_value, markup = await _run(_announce_send, uid)
+        await callback.message.answer(text_value, reply_markup=markup)
+        return
+    if data == "iv:export-candidates":
+        if not await _run(_can_manage_flag, uid):
+            await callback.message.answer("Выгрузка доступна только администраторам.")
+            return
+        await _send_export(callback.message, uid, "candidates")
+        return
+    if data == "iv:day":
+        if not await _run(_can_manage_flag, uid):
+            await callback.message.answer("Рассылка доступна только администраторам.")
+            return
+        text_value, markup = await _run(_begin_draft_message, uid, "day", None)
+        await callback.message.answer(text_value, reply_markup=markup)
         return
     match = re.match(r"^iv:list:(20\d{2}-\d{2}-\d{2}):(\d{1,4})$", data)
     if match:
         text_value, markup = await _run(_list_text, uid, match.group(1), int(match.group(2)))
+        await callback.message.answer(text_value, reply_markup=markup)
+        return
+    match = re.match(r"^iv:reviews:([a-zA-Z0-9-]{1,40}):(\d{1,4})$", data)
+    if match:
+        text_value, markup = await _run(_reviews_view, uid, match.group(1), int(match.group(2)))
         await callback.message.answer(text_value, reply_markup=markup)
         return
     match = re.match(r"^iv:slot:([a-zA-Z0-9-]{1,40})$", data)
@@ -628,52 +715,20 @@ async def cb_staff(callback: CallbackQuery) -> None:
         text_value, markup = await _run(_slot_card, uid, match.group(1))
         await callback.message.answer(text_value, reply_markup=markup)
         return
-    match = re.match(r"^iv:(message|room):([a-zA-Z0-9-]{1,40})$", data)
+    match = re.match(r"^iv:chat:([a-zA-Z0-9-]{1,40})$", data)
     if match:
-        kind, slot_id = match.group(1), match.group(2)
-        if kind == "message":
-            with _session() as session:
-                actor = _actor(session, uid)
-                if not actor or not (actor.is_owner or can(actor, "messages.reply")):
-                    await callback.message.answer("Нет права писать участникам.")
-                    return
-                booking = session.execute(
-                    select(InterviewBookings).where(
-                        InterviewBookings.slotId == slot_id, InterviewBookings.cancelledAt.is_(None)
-                    )
-                ).first()
-                if booking is None:
-                    await callback.message.answer("На слот никто не записан.")
-                    return
-        await callback.message.answer(await _run(_begin_draft, uid, kind, slot_id))
+        text_value, markup = await _run(_chat_view, uid, match.group(1))
+        await callback.message.answer(text_value, reply_markup=markup)
+        return
+    match = re.match(r"^iv:(message|room|time|location):([a-zA-Z0-9-]{1,40})$", data)
+    if match:
+        text_value, markup = await _run(_begin_draft_message, uid, match.group(1), match.group(2))
+        await callback.message.answer(text_value, reply_markup=markup)
         return
     match = re.match(r"^iv:ok:([a-f0-9]{12})$", data)
     if match:
         text_value, markup = await _run(_confirm_draft, uid, match.group(1))
         await callback.message.answer(text_value, reply_markup=markup)
-        return
-    match = re.match(r"^iv:day$", data)
-    if match:
-        if not await _run(_can_manage_flag, uid):
-            await callback.message.answer("Рассылка доступна только администраторам.")
-            return
-        await callback.message.answer("Введите дату в формате ДД.ММ.ГГГГ или /cancel.")
-        with _session() as session:
-            actor = _actor(session, uid)
-            if actor:
-                row = session.get(Settings, _draft_id(actor.id))
-                payload = {
-                    "kind": "day",
-                    "slotId": "",
-                    "token": secrets.token_hex(6),
-                    "expiresAt": (utcnow() + DRAFT_TTL).isoformat(),
-                    "value": "",
-                }
-                if row is None:
-                    session.add(Settings(id=_draft_id(actor.id), data=payload, updatedAt=utcnow()))
-                else:
-                    row.data, row.updatedAt = payload, utcnow()
-                session.commit()
         return
     await callback.message.answer("Кнопка устарела. /help — открыть меню заново.")
 
@@ -689,7 +744,10 @@ def _candidate_menu(telegram_id: str, notice: str = "") -> tuple[str, InlineKeyb
     with _session() as session:
         user = _db_user(session, telegram_id)
         if user is None or user.status != Userstatus.ACTIVE:
-            return "Чтобы записаться, сначала откройте /start и войдите через свой Telegram.", _keyboard([])
+            return (
+                "Чтобы записаться, сначала откройте /start и войдите через свой Telegram. Если аккаунт не найден, напишите организаторам.",
+                _keyboard([]),
+            )
         view = load_interview(session, user.id, utcnow())
         if view is None:
             return "Этап собеседований пока не открыт. Проверьте позже.", _keyboard([])
@@ -732,7 +790,7 @@ def _candidate_menu(telegram_id: str, notice: str = "") -> tuple[str, InlineKeyb
                 "",
                 "Перезаписаться можно только один раз. Выберите новый корпус, день и время."
                 if booking
-                else "Выберите удобный корпус, затем день и время.",
+                else "Выберите удобный корпус, затем день и время. Мастера выбирать не нужно.",
                 "Первичная запись — до 20:00 накануне; перенос — один раз до 18:00 накануне.",
             ]
         rows: list[list[tuple[str, str]]] = []
@@ -905,7 +963,7 @@ async def cb_arrive(callback: CallbackQuery) -> None:
                 return "unavailable"
             from app.domain.participation import save_arrival_choice
 
-            return save_arrival_choice(session, notification_id, answer, user.id)
+            return save_arrival_choice(session, notification_id, answer, user.id, True)
 
     status = await _run(save)
     await callback.answer()
@@ -929,17 +987,23 @@ async def on_text(message: Message) -> None:
     if re.match(r"^(?:!\s*)?(?:помощь|help)$|^!$", text_value, re.IGNORECASE):
         await cmd_help(message)
         return
+    if re.match(r"^!\s*выгрузка$", text_value, re.IGNORECASE):
+        await _send_export(message, uid, "interviews")
+        return
     if text_value.startswith("/"):
+        await _run(_clear_silent, uid)
         await message.answer("Такой команды нет. Есть вопрос — напишите его обычным сообщением.")
         return
     if await _run(_staff_flag, uid):
         with _session() as session:
-            actor = _actor(session, uid)
-            has_draft = actor is not None and session.get(Settings, _draft_id(actor.id)) is not None
-        if has_draft:
-            if re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", text_value):
-                day = datetime.strptime(text_value, "%d.%m.%Y").strftime("%Y-%m-%d")
-                await _run(_clear_draft, uid)
+            draft = get_bot_draft(session, uid)
+        if draft is not None:
+            if draft["kind"] == "day":
+                day = parse_bot_day(text_value)
+                if day is None:
+                    await message.answer("Дата не распознана. Введите ДД.ММ.ГГГГ или /cancel.")
+                    return
+                await _run(_clear_silent, uid)
                 result = await _run(_list_text, uid, day, 0)
                 await message.answer(result[0], reply_markup=result[1])
                 return
@@ -967,20 +1031,47 @@ def _receive_text(tg: TelegramWebAppUser, text: str) -> str:
 async def on_file(message: Message, bot: Bot) -> None:
     if not message.from_user or message.chat.type != "private":
         return
+    app_url = get_settings().app_url
+    caption = (message.caption or "").strip().lower()
+    if caption != "заявление":
+        if message.document:
+            await message.answer(
+                "Домашнее задание сдаётся в анкете на сайте: выложите работу на Google Диск, "
+                "Яндекс Диск или в облако VK и вставьте ссылку в раздел «Домашнее задание». "
+                f"{app_url}/cabinet/application"
+            )
+        else:
+            await message.answer(
+                "Принимаю текст: вопрос организаторам — обычным сообщением. "
+                "Домашнее задание — ссылками в анкете на сайте."
+            )
+        return
     uid = str(message.from_user.id)
-    file_id = message.document.file_id if message.document else message.photo[-1].file_id if message.photo else None
-    if file_id is None:
+    if not await _run(_can_scan_now, uid):
+        await message.answer("Прислать заявление можно после приглашения и до отправки анкеты участника.")
         return
-    can_scan = await _run(_can_scan, uid)
-    if not can_scan:
-        await message.answer(
-            "Домашнее задание сдаётся ссылкой в анкете на сайте. Подписанное заявление сейчас не ожидается."
-        )
+    file_obj = message.document or (message.photo[-1] if message.photo else None)
+    if file_obj is None:
         return
-    buffer = await bot.download(file_id)
-    data = buffer.read() if buffer is not None else b""
-    reply = await _run(_accept_scan, uid, data)
+    file_size = getattr(file_obj, "file_size", None) or 0
+    if file_size > 8 * 1024 * 1024:
+        await message.answer("Файл слишком большой. Пришли подписанное заявление размером до 8 МБ.")
+        return
+    try:
+        buffer = await bot.download(file_obj.file_id)
+        data = buffer.read() if buffer is not None else b""
+        reply = await _run(_accept_scan, uid, data)
+    except Exception:
+        reply = "Не удалось сохранить заявление. Попробуй прислать его ещё раз."
     await message.answer(reply)
+
+
+@router.message()
+async def on_other(message: Message) -> None:
+    if message.from_user and message.chat.type == "private":
+        await message.answer(
+            "Принимаю текст: вопрос организаторам — обычным сообщением. Домашнее задание — ссылками в анкете на сайте."
+        )
 
 
 def _can_scan(telegram_id: str) -> bool:

@@ -20,6 +20,7 @@ from app.models import (
     AssessmentInvites,
     AssessmentMembers,
     AssessmentSessions,
+    AuditLogs,
     InterviewBookings,
     InterviewNotes,
     InterviewQuestions,
@@ -201,14 +202,26 @@ def save_guide_note(
     else:
         row.note = text_value
         row.updatedAt = utcnow()
-    write_audit(
-        session,
-        actor_id=author_id,
-        action="interview.note",
-        entity_type="interview_question",
-        entity_id=question_id,
-        meta={"applicationId": application_id},
-    )
+    now = utcnow()
+    recent = session.execute(
+        select(AuditLogs.id)
+        .where(
+            AuditLogs.actorId == author_id,
+            AuditLogs.action == "interview.note",
+            AuditLogs.entityId == question_id,
+            AuditLogs.createdAt > now - timedelta(minutes=5),
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if recent is None:
+        write_audit(
+            session,
+            actor_id=author_id,
+            action="interview.note",
+            entity_type="interview_question",
+            entity_id=question_id,
+            meta={"block": question.block, "applicationId": application_id},
+        )
     session.commit()
     return {"ok": True}
 

@@ -7,10 +7,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.actions import ActionPayload, action
-from app.api.deps import require_permission
+from app.api.deps import require_permission, require_user
 from app.core.errors import ForbiddenError
 from app.core.season import require_current_season_id
 from app.core.serialization import json_ready
@@ -31,8 +32,10 @@ from app.domain.assessment.groups import (
     set_attended,
     set_experts,
 )
+from app.domain.assessment.sheet import load_sheet
+from app.domain.permissions import can
 from app.domain.users.actor import CurrentUser
-from app.models import AssessmentGroups
+from app.models import AssessmentGroups, t_assessment_experts
 
 router = APIRouter()
 
@@ -253,6 +256,40 @@ def group_card(
                 "note": group.note,
                 "sessionId": group.sessionId,
                 "notes": load_notes(session, group.seasonId, group.id),
+            }
+        )
+    )
+
+
+@router.get("/api/staff/assessment/{group_id}")
+def staff_assessment_sheet(
+    group_id: str,
+    session: Annotated[Session, Depends(get_db)],
+    actor: Annotated[CurrentUser, Depends(require_user)],
+) -> JSONResponse:
+    season_id = require_current_season_id(session)
+    expert = (
+        session.execute(
+            select(t_assessment_experts.c.userId).where(
+                t_assessment_experts.c.groupId == group_id,
+                t_assessment_experts.c.userId == actor.id,
+            )
+        ).scalar_one_or_none()
+        is not None
+    )
+    viewer = can(actor, "applications.assign") or can(actor, "applications.view_all")
+    if not ((expert and can(actor, "applications.review")) or viewer):
+        raise ForbiddenError("Эта подгруппа не ваша — её оценивают другие эксперты.")
+    sheet = load_sheet(session, season_id, group_id, actor.id)
+    if sheet is None:
+        return JSONResponse({"statusCode": 404, "statusMessage": "Подгруппа не найдена."}, status_code=404)
+    return JSONResponse(
+        json_ready(
+            {
+                "sheet": sheet,
+                "isExpert": expert,
+                "manage": can(actor, "applications.assign"),
+                "me": actor.id,
             }
         )
     )

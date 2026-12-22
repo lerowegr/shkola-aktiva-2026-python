@@ -15,7 +15,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.ids import new_cuid
-from app.core.time import msk_day_key, msk_format, utcnow
+from app.core.time import as_utc, msk_day_key, msk_format, utcnow
 from app.domain.assessment.capacity import lock_assessment_capacity, used_assessment_places
 from app.domain.assessment.rules import (
     as_naive,
@@ -754,3 +754,227 @@ def load_overview(session: Session, season_id: str) -> dict[str, Any]:
         "noFaculty": sum(1 for _app, user in not_invited if not user.faculty),
         "hasReserve": reserve_id is not None,
     }
+
+
+MESSAGE_MAX = 1000
+
+
+def _attendees_of(
+    session: Session, season_id: str, slot: AssessmentSessions
+) -> list[tuple[AssessmentInvites, Applications]]:
+    """Кто сейчас идёт на этот сбор: приглашённые на него и, для резервного, ответившие «резерв»."""
+    reserve = _reserve_of(session, season_id)
+    reserve_id = reserve.id if reserve is not None else None
+    query = (
+        select(AssessmentInvites, Applications)
+        .join(Applications, Applications.id == AssessmentInvites.applicationId)
+        .where(Applications.seasonId == season_id)
+    )
+    if not slot.reserve:
+        query = query.where(AssessmentInvites.sessionId == slot.id)
+    rows = session.execute(query).all()
+    return [(inv, app) for inv, app in rows if day_of(_DayView(inv), reserve_id) == slot.id]
+
+
+def move_candidate(
+    session: Session,
+    season_id: str,
+    application_id: str,
+    target: dict[str, Any],
+    *,
+    notify_candidate: bool = True,
+    actor_id: str | None = None,
+    now: datetime | None = None,
+) -> Result:
+    now = now or utcnow()
+    row = session.execute(
+        select(Applications, Users)
+        .join(Users, Users.id == Applications.userId)
+        .where(
+            Applications.id == application_id,
+            Applications.seasonId == season_id,
+            Applications.status == "SUBMITTED",
+        )
+    ).first()
+    if row is None:
+        return Result(False, "Кандидат не найден или анкета не отправлена — обновите страницу.")
+    application, user = row
+    invite = session.execute(
+        select(AssessmentInvites).where(AssessmentInvites.applicationId == application_id)
+    ).scalar_one_or_none()
+    kind = str(target.get("kind") or "")
+    slot: AssessmentSessions | None = None
+    if kind == "session":
+        target_id = target.get("sessionId") or target.get("session_id")
+        slot = session.execute(
+            select(AssessmentSessions).where(
+                AssessmentSessions.id == target_id, AssessmentSessions.seasonId == season_id
+            )
+        ).scalar_one_or_none()
+        if slot is None:
+            return Result(False, "Сбор не найден — обновите страницу.")
+    elif invite is None:
+        return Result(False, "Кандидат ещё не приглашён — сначала перенесите его на какой-нибудь сбор.")
+
+    lock_assessment_capacity(session, season_id)
+    if kind == "session" and slot is not None:
+        values: dict[str, Any] = {
+            "sessionId": slot.id,
+            "answer": "GOING",
+            "reserveQueued": False,
+            "reserveOffered": False,
+            "invitedDay": msk_day_key(slot_starts_at(slot.startsAt, slot.invited)),
+            "invitedFaculty": user.faculty,
+            "answeredAt": now,
+            "attended": False,
+        }
+    elif kind == "reserve":
+        values = {
+            "answer": "RESERVE",
+            "reserveQueued": True,
+            "reserveOffered": False,
+            "answeredAt": now,
+            "attended": False,
+        }
+    else:
+        values = {
+            "answer": "CANT",
+            "reserveQueued": False,
+            "reserveOffered": False,
+            "answeredAt": now,
+            "attended": False,
+        }
+    if invite is not None:
+        session.execute(update(AssessmentInvites).where(AssessmentInvites.id == invite.id).values(**values))
+    else:
+        session.add(
+            AssessmentInvites(
+                id=new_cuid(),
+                applicationId=application_id,
+                invitedAt=now,
+                **values,
+            )
+        )
+    session.flush()
+    over = False
+    if slot is not None:
+        going = session.execute(
+            select(func.count())
+            .select_from(AssessmentInvites)
+            .where(
+                AssessmentInvites.sessionId == slot.id,
+                AssessmentInvites.answer == "GOING",
+                AssessmentInvites.reserveQueued.is_(False),
+            )
+        ).scalar_one()
+        over = int(going) > slot.capacity
+    session.commit()
+
+    group_session = session.execute(
+        select(AssessmentGroups.sessionId)
+        .join(AssessmentMembers, AssessmentMembers.groupId == AssessmentGroups.id)
+        .where(AssessmentMembers.applicationId == application_id)
+    ).scalar_one_or_none()
+    from_group = bool(group_session and (kind != "session" or group_session != (slot.id if slot else None)))
+    if from_group:
+        session.execute(delete(AssessmentMembers).where(AssessmentMembers.applicationId == application_id))
+        blank_ids = list(
+            session.execute(
+                select(Reviews.id).where(
+                    Reviews.applicationId == application_id,
+                    Reviews.stageKind == "ASSESSMENT",
+                    ~Reviews.review_scores.any(),
+                    ~Reviews.review_markers.any(),
+                    (Reviews.comment.is_(None)) | (Reviews.comment == ""),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if blank_ids:
+            session.execute(delete(Reviews).where(Reviews.id.in_(blank_ids)))
+        session.commit()
+
+    if slot is not None:
+        label = f"{slot.title} ({_when(slot.startsAt)})"
+    elif kind == "reserve":
+        label = "очередь на резервный день"
+    else:
+        label = "не придёт"
+
+    if notify_candidate and kind != "cant":
+        place = _slot_place(slot) if slot is not None else None
+        if slot is not None and place is not None:
+            place_start = place.get("startsAt")
+            starts = as_naive(place_start) if place_start else slot.startsAt
+            line = f"Ждём вас: {_when(starts)} (МСК)"
+            if place.get("building") or place.get("room"):
+                line += f", {place_line(place)}"
+            line += "."
+            if place.get("note"):
+                line += f"\n{place['note']}"
+            title = "Центр оценки: ваше время изменено"
+            body = line
+        else:
+            title = "Центр оценки: вы в очереди на резервный день"
+            body = (
+                "Организаторы перенесли вас в очередь на резервный день. "
+                "Дату, время и место пришлём отдельным уведомлением."
+            )
+        stamp = int(as_utc(now).timestamp() * 1000)
+        notify(
+            session,
+            [
+                NotifyInput(
+                    user_id=application.userId,
+                    category="SELECTION",
+                    title=title,
+                    body=body,
+                    url="/cabinet/assessment",
+                    key=f"assessment-move:{application_id}:{stamp}",
+                )
+            ],
+            NotifyOptions(urgent=True),
+        )
+
+    name = " ".join(part for part in (application.lastName, application.firstName, application.middleName) if part)
+    return Result(
+        True,
+        data={"name": name or "Без имени", "label": label, "over": over, "fromGroup": from_group},
+    )
+
+
+def message_session(
+    session: Session, season_id: str, session_id: str, text: str, *, now: datetime | None = None
+) -> Result:
+    body = text.strip()
+    if not body:
+        return Result(False, "Напишите текст сообщения.")
+    if len(body) > MESSAGE_MAX:
+        return Result(False, f"Сообщение — до {MESSAGE_MAX} знаков.")
+    slot = session.execute(
+        select(AssessmentSessions).where(AssessmentSessions.id == session_id, AssessmentSessions.seasonId == season_id)
+    ).scalar_one_or_none()
+    if slot is None:
+        return Result(False, "Сбор не найден — обновите страницу.")
+    people = _attendees_of(session, season_id, slot)
+    if not people:
+        return Result(False, "Писать некому: на этот сбор никто не идёт.")
+    now = now or utcnow()
+    stamp = int(as_utc(now).timestamp() * 1000)
+    notify(
+        session,
+        [
+            NotifyInput(
+                user_id=application.userId,
+                category="SELECTION",
+                title="Центр оценки: сообщение от организаторов",
+                body=body,
+                url="/cabinet/assessment",
+                key=f"assessment-message:{slot.id}:{stamp}:{invite.id}",
+            )
+            for invite, application in people
+        ],
+        NotifyOptions(urgent=True),
+    )
+    return Result(True, data={"sent": len(people), "title": slot.title})

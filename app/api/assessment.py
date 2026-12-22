@@ -20,10 +20,13 @@ from app.core.time import utcnow
 from app.db.session import get_db
 from app.domain.assessment.candidate import answer_invite, choose_slot, load_candidate_assessment
 from app.domain.assessment.sessions import (
+    MESSAGE_MAX,
     delete_session,
     invite_reserve_queue,
     invite_session,
     load_overview,
+    message_session,
+    move_candidate,
     notify_change,
     remind_session,
     save_session,
@@ -74,6 +77,17 @@ class InviteBody(BaseModel):
 class AnswerBody(BaseModel):
     answer: AnswerKind
     sessionId: str | None = None
+
+
+class MoveBody(BaseModel):
+    applicationId: str = Field(min_length=1)
+    to: str = Field(min_length=1)
+    notify: bool = True
+
+
+class MessageBody(BaseModel):
+    sessionId: str = Field(min_length=1)
+    text: str = Field(max_length=MESSAGE_MAX * 2)
 
 
 def _staff_guard() -> Any:
@@ -331,6 +345,81 @@ def assessment_notify_change(
     )
     payload.session.commit()
     return {"ok": True, "message": f"Сообщили об изменении: {sent}."}
+
+
+@router.post("/api/staff/assessment/move")
+def assessment_move(
+    payload: Annotated[ActionPayload[MoveBody], Depends(action(MoveBody))],
+    actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> dict[str, object]:
+    season_id = require_current_season_id(payload.session)
+    body = payload.body
+    if body.to == "reserve":
+        target: dict[str, str] = {"kind": "reserve"}
+    elif body.to == "cant":
+        target = {"kind": "cant"}
+    else:
+        target = {"kind": "session", "sessionId": body.to}
+    result = move_candidate(
+        payload.session,
+        season_id,
+        body.applicationId,
+        target,
+        notify_candidate=body.notify,
+        actor_id=actor.id,
+    )
+    if not result.ok:
+        return result.to_dict()
+    info = result.data or {}
+    audit(
+        payload.request,
+        payload.session,
+        actor_id=actor.id,
+        action="assessment.move",
+        entity_type="application",
+        entity_id=body.applicationId,
+        meta={
+            "to": info.get("label"),
+            "notified": body.notify and target["kind"] != "cant",
+            "leftGroup": info.get("fromGroup"),
+        },
+        trusted=get_settings().trusted_proxy_list,
+    )
+    payload.session.commit()
+    parts = [f"{info.get('name')}: {info.get('label')}."]
+    if info.get("fromGroup"):
+        parts.append("Из прежней подгруппы убран — положите в подгруппу нового дня.")
+    if info.get("over"):
+        parts.append("Внимание: на этом сборе «буду» уже больше, чем мест.")
+    return {"ok": True, "message": " ".join(parts)}
+
+
+@router.post("/api/staff/assessment/message")
+def assessment_message(
+    payload: Annotated[ActionPayload[MessageBody], Depends(action(MessageBody))],
+    actor: Annotated[CurrentUser, Depends(require_permission("applications.assign"))],
+) -> dict[str, object]:
+    season_id = require_current_season_id(payload.session)
+    body = payload.body
+    result = message_session(payload.session, season_id, body.sessionId, body.text)
+    if not result.ok:
+        return result.to_dict()
+    info = result.data or {}
+    audit(
+        payload.request,
+        payload.session,
+        actor_id=actor.id,
+        action="assessment.session.message",
+        entity_type="assessment_session",
+        entity_id=body.sessionId,
+        meta={"sent": info.get("sent"), "text": body.text.strip()},
+        trusted=get_settings().trusted_proxy_list,
+    )
+    payload.session.commit()
+    return {
+        "ok": True,
+        "message": f"Отправили {info.get('sent')} кандидатам сбора «{info.get('title')}».",
+    }
 
 
 @router.get("/api/cabinet/assessment")

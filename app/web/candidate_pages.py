@@ -260,11 +260,8 @@ def _load_profile(session: Session, user: CurrentUser) -> dict[str, Any] | None:
 
 
 def _load_messages(session: Session, user: CurrentUser) -> dict[str, Any]:
-    season_id = _season_id(session)
-    if season_id is None:
-        return {"messages": [], "telegram": user.has_telegram}
-    data = messages_service.cabinet_messages(session, season_id, user.id)
-    return cast(dict[str, Any], json_ready({**data, "telegram": user.has_telegram}))
+    data = messages_service.cabinet_messages(session, user.id, user.has_telegram)
+    return cast(dict[str, Any], json_ready(data))
 
 
 def _load_preferences(session: Session, user: CurrentUser) -> dict[str, Any]:
