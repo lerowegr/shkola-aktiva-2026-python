@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date, datetime
 from io import BytesIO
 from typing import Any
 
 from openpyxl import Workbook  # type: ignore[import-untyped]
+from openpyxl.styles import Alignment, Font, PatternFill  # type: ignore[import-untyped]
+from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.audit import write_audit
 from app.core.ids import new_cuid
-from app.core.time import msk_format, utcnow
+from app.core.time import msk_day_key, msk_format, msk_time, utcnow
 from app.domain.interviews import (
     INTERVIEW_BREAK,
     _lock,
@@ -23,6 +26,7 @@ from app.domain.interviews import (
     sync_interview_reviews,
 )
 from app.domain.notifications.notify import NotifyInput, NotifyOptions, notify
+from app.domain.users.actor import display_name
 from app.models import (
     Applications,
     InterviewBookings,
@@ -31,6 +35,7 @@ from app.models import (
     Users,
     Userstatus,
 )
+from app.services.reporting.timefmt import ru_sort_key
 
 DAY = 86400
 
@@ -636,59 +641,162 @@ def manage_booking(
     return {"ok": True, "message": "Запись обновлена. Изменение сохранено в журнале."}
 
 
+@dataclass(frozen=True)
+class InterviewExportSlot:
+    starts_at: datetime
+    ends_at: datetime
+    location: str
+    room: str | None
+    master: str
+    candidate: str | None
+
+
+@dataclass(frozen=True)
+class InterviewExportDay:
+    date: str
+    name: str
+    times: list[str]
+    masters: list[str]
+    cells: dict[str, str]
+
+
+_WEEKDAYS_SHORT = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
+_HEADER_FILL = "FF242424"
+_STRIPE_FILL = "FFF6F7FA"
+
+
+def build_interview_export(slots: list[InterviewExportSlot]) -> list[InterviewExportDay]:
+    """Раскладывает слоты по московским дням, мастерам и времени (порт export.ts)."""
+    groups: dict[str, list[InterviewExportSlot]] = {}
+    for slot in slots:
+        day_key = msk_day_key(slot.starts_at)
+        groups.setdefault(day_key, []).append(slot)
+
+    days: list[InterviewExportDay] = []
+    for day_key in sorted(groups):
+        day_slots = groups[day_key]
+        times = sorted({f"{msk_time(slot.starts_at)}–{msk_time(slot.ends_at)}" for slot in day_slots})
+        masters = sorted({slot.master for slot in day_slots}, key=ru_sort_key)
+        cells: dict[str, str] = {}
+        for slot in day_slots:
+            time = f"{msk_time(slot.starts_at)}–{msk_time(slot.ends_at)}"
+            key = f"{slot.master}\0{time}"
+            candidate = slot.candidate if slot.candidate is not None else "Свободно"
+            placement = f"{slot.location}{f' · {slot.room}' if slot.room else ''}"
+            value = f"{candidate}\n{placement}"
+            cells[key] = f"{cells[key]}\n\n{value}" if key in cells else value
+        parsed = date.fromisoformat(day_key)
+        name = f"{_WEEKDAYS_SHORT[parsed.weekday()]} {day_key[8:10]}.{day_key[5:7]}"
+        days.append(InterviewExportDay(date=day_key, name=name, times=times, masters=masters, cells=cells))
+    return days
+
+
+def _styled_sheet(workbook: Workbook, day: InterviewExportDay) -> None:
+    sheet = workbook.create_sheet(day.name)
+    sheet.freeze_panes = "B2"
+    sheet.append(["Мастер отбора / время", *day.times])
+    sheet.row_dimensions[1].height = 30
+    for column in range(1, len(day.times) + 2):
+        cell = sheet.cell(row=1, column=column)
+        cell.font = Font(bold=True, color="FFFFFFFF")
+        cell.fill = PatternFill(fill_type="solid", start_color=_HEADER_FILL, end_color=_HEADER_FILL)
+        cell.alignment = Alignment(vertical="center", wrap_text=True)
+    sheet.column_dimensions["A"].width = 29
+    for column in range(2, len(day.times) + 2):
+        sheet.column_dimensions[get_column_letter(column)].width = 42
+    for index, master in enumerate(day.masters):
+        row_number = index + 2
+        values: list[str] = [master]
+        heights: list[int] = []
+        for time in day.times:
+            value = day.cells.get(f"{master}\0{time}")
+            values.append(value if value is not None else "")
+            lines = len(value.split("\n")) if value is not None else 1
+            heights.append(min(110, 15 * lines))
+        sheet.append(values)
+        sheet.row_dimensions[row_number].height = max([46, *heights])
+        for column in range(1, len(day.times) + 2):
+            cell = sheet.cell(row=row_number, column=column)
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+            if column == 1:
+                cell.font = Font(bold=True)
+            if index % 2 == 1:
+                cell.fill = PatternFill(fill_type="solid", start_color=_STRIPE_FILL, end_color=_STRIPE_FILL)
+    last_row = max(1, len(day.masters) + 1)
+    last_column = max(1, len(day.times) + 1)
+    sheet.auto_filter.ref = f"A1:{get_column_letter(last_column)}{last_row}"
+
+
+def create_interview_workbook(days: list[InterviewExportDay]) -> Workbook:
+    """Книга расписания: лист на день, мастера строками, время столбцами."""
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    workbook.properties.creator = "Школа Актива"
+    export_days = days or [InterviewExportDay(date="", name="Нет слотов", times=[], masters=[], cells={})]
+    for day in export_days:
+        _styled_sheet(workbook, day)
+    return workbook
+
+
+def _full_name(application: Applications) -> str:
+    return (
+        " ".join(part for part in (application.lastName, application.firstName, application.middleName) if part)
+        or "Без имени"
+    )
+
+
 def interview_export(session: Session, season_id: str) -> dict[str, Any]:
     slots = list(
         session.execute(
             select(InterviewSlots)
             .where(InterviewSlots.seasonId == season_id, InterviewSlots.archivedAt.is_(None))
-            .order_by(InterviewSlots.startsAt)
+            .order_by(InterviewSlots.startsAt.asc(), InterviewSlots.id.asc())
         )
         .scalars()
         .all()
     )
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = "Собеседования"
-    sheet.append(["Дата", "Время", "Корпус", "Аудитория", "Мастер", "Кандидат", "Факультет"])
-    for slot in slots:
-        interviewers = [
-            item.userId
-            for item in session.execute(select(SlotInterviewers).where(SlotInterviewers.slotId == slot.id))
-            .scalars()
-            .all()
-        ]
-        names = []
-        for uid in interviewers:
-            user = session.get(Users, uid)
-            if user:
-                names.append(" ".join(p for p in (user.firstName, user.lastName) if p))
-        booking = session.execute(
-            select(InterviewBookings, Applications, Users)
+    slot_ids = [slot.id for slot in slots]
+    masters: dict[str, list[str]] = {slot_id: [] for slot_id in slot_ids}
+    candidates: dict[str, list[str]] = {slot_id: [] for slot_id in slot_ids}
+    if slot_ids:
+        for slot_id, user in session.execute(
+            select(SlotInterviewers.slotId, Users)
+            .join(Users, Users.id == SlotInterviewers.userId)
+            .where(SlotInterviewers.slotId.in_(slot_ids))
+            .order_by(SlotInterviewers.slotId.asc(), SlotInterviewers.id.asc())
+        ).all():
+            masters[slot_id].append(display_name(user))
+        for slot_id, application in session.execute(
+            select(InterviewBookings.slotId, Applications)
             .join(Applications, Applications.id == InterviewBookings.applicationId)
-            .join(Users, Users.id == Applications.userId)
-            .where(InterviewBookings.slotId == slot.id, InterviewBookings.cancelledAt.is_(None))
-        ).first()
-        candidate = ""
-        faculty = ""
-        if booking:
-            _b, app, user = booking
-            candidate = " ".join(p for p in (app.lastName, app.firstName, app.middleName) if p) or "Без имени"
-            faculty = user.faculty or ""
-        sheet.append(
-            [
-                msk_format(slot.startsAt, "dd.MM.yyyy"),
-                msk_format(slot.startsAt, "HH:mm") + "–" + msk_format(slot.endsAt, "HH:mm"),
-                slot.location,
-                slot.room or "",
-                ", ".join(names),
-                candidate,
-                faculty,
-            ]
-        )
+            .where(
+                InterviewBookings.slotId.in_(slot_ids),
+                InterviewBookings.cancelledAt.is_(None),
+            )
+            .order_by(
+                InterviewBookings.slotId.asc(),
+                InterviewBookings.createdAt.asc(),
+                InterviewBookings.id.asc(),
+            )
+        ).all():
+            candidates[slot_id].append(_full_name(application))
+    rows: list[InterviewExportSlot] = []
+    for slot in slots:
+        slot_candidates: list[str | None] = list(candidates[slot.id]) if candidates[slot.id] else [None]
+        for master in masters[slot.id]:
+            for candidate in slot_candidates:
+                rows.append(
+                    InterviewExportSlot(
+                        starts_at=slot.startsAt,
+                        ends_at=slot.endsAt,
+                        location=slot.location,
+                        room=slot.room,
+                        master=master,
+                        candidate=candidate,
+                    )
+                )
+    days = build_interview_export(rows)
+    workbook = create_interview_workbook(days)
     buffer = BytesIO()
     workbook.save(buffer)
-    return {
-        "bytes": buffer.getvalue(),
-        "slots": len(slots),
-        "days": len({msk_format(slot.startsAt, "dd.MM.yyyy") for slot in slots}),
-    }
+    return {"bytes": buffer.getvalue(), "slots": len(slots), "days": len(days)}
