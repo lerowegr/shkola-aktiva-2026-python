@@ -1,0 +1,207 @@
+# Сайт и отбор Школы Актива на боевом сервере (/root/sha-site).
+#
+# Один образ на все процессы: migrate (Alembic + идемпотентный сид), app (web),
+# worker (очередь уведомлений), bot (Telegram long polling). Образы собирает
+# GitHub Actions и публикует в GHCR; версия — коммит из .deployed (IMAGE_TAG).
+# На сервере образы только скачиваются: там около 1,5 ГБ свободной памяти.
+#
+# Наружу напрямую не смотрит ни одна служба: сайт слушает только loopback
+# (127.0.0.1:${APP_PORT:-3110}) и общую сеть edge-nginx (arkadium_shared).
+# Свои тома — с префиксом sha-site, подсеть 10.203.0.0/24.
+#
+# Обновляет всё deploy/apply.sh, руками — только через обёртку:
+#
+#   ./deploy/dc.sh ps
+#   ./deploy/dc.sh logs -f app
+#   ./deploy/dc.sh exec db psql -U sha sha
+#
+# Обязательные значения помечены «?»: без .env.production compose откажется
+# запускаться, а не поднимет сайт с пустым паролем базы.
+
+name: sha-site
+
+x-app-image: &app-image ghcr.io/lerowegr/shkola-aktiva-2026-python:${IMAGE_TAG:-latest}
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sha
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте пароль базы в .env.production}
+      POSTGRES_DB: sha
+      # Русская сортировка через ICU: «Ёлкин» стоит после «Елены», а не в
+      # начале списка. Читается ТОЛЬКО при создании тома, потом не менять.
+      POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=ru-RU --encoding=UTF8 --locale=C.UTF-8"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sha -d sha"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 384m
+    # Портов нет: до базы дотягиваются только соседние службы.
+
+  # Одноразовые миграции и идемпотентный сид перед стартом приложения.
+  # Не накатилась схема — app/worker/bot не поднимаются.
+  migrate:
+    image: *app-image
+    command: ["sh", "-c", "alembic upgrade head && python -m app.cli seed"]
+    restart: "no"
+    env_file: .env.production
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    mem_limit: 256m
+
+  app:
+    image: *app-image
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      UPLOADS_DIR: /data/uploads
+    volumes:
+      - uploads:/data/uploads
+      # Read-only копия _nuxt/_fonts старого релиза на переходный период.
+      - ./legacy-public:/app/legacy-public:ro
+    # Только loopback: заглянуть с ноутбука — ssh -L 3110:127.0.0.1:3110.
+    ports:
+      - "127.0.0.1:${APP_PORT:-3110}:8000"
+    networks:
+      default:
+      edge:
+        aliases: [sha-site-app]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/session', timeout=3).status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    mem_limit: 512m
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # Один worker на очередь уведомлений (см. ADR 0005).
+  worker:
+    image: *app-image
+    restart: unless-stopped
+    command: ["python", "-m", "app.workers.notifications"]
+    env_file: .env.production
+    healthcheck:
+      disable: true
+    mem_limit: 192m
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # Один бот в long polling. Без токена спит, а не падает в петлю перезапусков:
+  # сайт работает и без него.
+  bot:
+    image: *app-image
+    restart: unless-stopped
+    env_file: .env.production
+    command:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$${TELEGRAM_BOT_TOKEN:-}" ]; then
+          echo "Нет TELEGRAM_BOT_TOKEN в .env.production — бот не запущен. Сайт работает.";
+          exec sleep infinity;
+        fi
+        exec python -m app.bot.main
+    healthcheck:
+      disable: true
+    mem_limit: 192m
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # Ночные копии базы (custom-формат pg_dump) и загруженных файлов.
+  # Первая копия снимается сразу при старте, затем ежедневно в 06:30 МСК.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGUSER: sha
+      PGPASSWORD: ${POSTGRES_PASSWORD:?задайте пароль базы в .env.production}
+      PGDATABASE: sha
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./docker/backup.sh:/backup.sh:ro
+      - backups:/backups
+      - uploads:/uploads:ro
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    mem_limit: 128m
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Одноразовое восстановление из копии (профиль restore, вручную):
+  #   ./deploy/dc.sh --profile restore run --rm -e RESTORE_CONFIRM=1 \
+  #     restore restore /backups/sha-db-....dump --uploads /backups/sha-uploads-....tar.gz
+  restore:
+    profiles: ["restore"]
+    image: postgres:16-alpine
+    restart: "no"
+    environment:
+      PGHOST: db
+      PGUSER: sha
+      PGPASSWORD: ${POSTGRES_PASSWORD:?задайте пароль базы в .env.production}
+      PGDATABASE: sha
+    volumes:
+      - ./docker/backup.sh:/backup.sh:ro
+      - backups:/backups
+      - uploads:/uploads
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+
+  # Временный публичный адрес *.trycloudflare.com, пока нет домена.
+  # Адрес случайный и меняется при каждом пересоздании туннеля: поднимает и
+  # прописывает его deploy/quick-tunnel.sh. Обновление сайта туннель не
+  # трогает — ссылка живёт между деплоями.
+  #
+  # http2 вместо QUIC: исходящий UDP на хостингах режут чаще, чем TCP 443.
+  tunnel:
+    profiles: ["quick"]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --protocol http2 --url http://app:8000
+    mem_limit: 64m
+
+volumes:
+  db-data:
+  uploads:
+  backups:
+
+networks:
+  # Подсеть задана руками: на сервере три десятка сетей, и у Docker кончились
+  # свои адреса («all predefined address pools have been fully subnetted»).
+  # 10.203.0.0/24 свободна (соседи заняли 10.94.0.0/24 и 10.231.7.0/24).
+  default:
+    ipam:
+      config:
+        - subnet: ${DOCKER_SUBNET:-10.203.0.0/24}
+  edge:
+    name: arkadium_shared
+    external: true

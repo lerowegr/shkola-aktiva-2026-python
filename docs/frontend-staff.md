@@ -3,7 +3,8 @@
 Документ описывает клиентскую часть тикета 29: 25 страниц кабинета
 организатора и админки плюс `/tg` (всего 26), доступные SVG-графики,
 мобильный вид 375 px, Mini App и интеграцию с каркасом тикета 27.
-Серверная логика и API не менялись.
+Серверные маршруты страниц реализованы в `app/web/staff_pages.py` и
+подключены в `app/main.py`; API тикетов 19–26 используется как есть.
 
 ## 1. Что добавлено
 
@@ -14,11 +15,13 @@
 | Хелперы Python | `app/web/staff.py` | Московское время, числа/склонения, математика SVG-графиков, вкладки по правам, разделы админки, реестр 26 страниц, регистрация Jinja-фильтров |
 | Vite/Vue-острова | `frontend/islands/staff/*.vue`, `frontend/islands/admin/*.vue`, `frontend/islands/mount.ts`, `frontend/entries/*` | Дополнительные Vue 3-острова без Nuxt для сложных экранов; шаблоны работают и без них |
 | Общие клиентские модули | `frontend/shared/*`, `frontend/charts/*` | Чистые TS-модули (Москва, Telegram, Mini App, права, оценки, анкета, графики) и тесты `node:test` |
-| Тесты | `app/tests/test_staff_web.py`, `frontend/charts/chart.test.ts`, `frontend/shared/*.test.ts`, `frontend/e2e/staff/cabinet.spec.ts` | Рендер всех 26 шаблонов, права/вкладки, графики, контракты JS, 375 px; Playwright-сценарии подготовлены |
+| Тесты | `app/tests/test_staff_web.py`, `frontend/charts/chart.test.ts`, `frontend/shared/*.test.ts`, `frontend/e2e/staff/cabinet.spec.ts` | Рендер всех 26 шаблонов, права/вкладки, графики, контракты JS, 375 px; Playwright-сценарий staff — для стенда с синтетической БД |
 | Документация | `docs/frontend-staff.md`, `docs/visual-baseline/staff/README.md` | Интеграция, матрица экранов, визуальный baseline |
 
-Ограничения соблюдены: `app/main.py`, `pyproject.toml`, `app/models`,
-`alembic` и общие шаблоны тикета 27 не изменялись.
+После интеграции: маршруты `GET /staff/**` и `/tg` подключены в `app/main.py`
+через `app/web/staff_pages.py`; `app/web/staff.py` остаётся реестром и
+хелперами (он также используется шаблонами и тестами). `app/models` и
+`alembic` не изменялись.
 
 ## 2. Карта 26 страниц
 
@@ -133,10 +136,14 @@ html = render_staff_page("staff/dashboards.html.j2", {"user": ..., "nav": ..., "
 Для ошибок 403/404 предусмотрен отдельный шаблон `staff/error.html.j2`
 (контекст: `error_status`, `error_message`, `user`, `nav`).
 
-### 3.3 Маршруты страниц (пример обработчика)
+### 3.3 Маршруты страниц
 
-Каркас страниц тикета 27 не изменялся; обработчики добавляются в его
-роутер. Логика доступа повторяет Nuxt-middleware и серверные проверки:
+Обработчики реализованы в `app/web/staff_pages.py` (`router`) и подключены в
+`app/main.py` после `include_web(app)`; они проверяют сессию,
+`mustChangePassword`, `isStaff` и право из `STAFF_PAGES`, собирают контекст из
+тех же сервисов, что и JSON API, и рендерят шаблоны в общем Jinja-окружении
+тикета 27. Логика доступа повторяет Nuxt-middleware и серверные проверки;
+упрощённая схема обработчика:
 
 ```python
 from fastapi import Request
@@ -238,43 +245,40 @@ def staff_page(request: Request, path: str, context: dict):
 
 ## 7. Тесты и проверки
 
-Выполнено в этом worktree:
+Общая проверка в репозитории (так же в CI):
 
 ```bash
-node --test frontend/charts/chart.test.ts frontend/shared/*.test.ts
-# 24 теста: оси/округление/разрывы/числа/Москва/Mini App/Telegram/права/оценки
-
-PYTHONPATH=<jinja2,pytest>:. python3 -m pytest --noconftest -q app/tests/test_staff_web.py
-# 50+ проверок: рендер всех 26 шаблонов, права вкладок, экранирование,
-# доступность графиков, контракты staff.js/tg.js, 375px, отсутствие серверных импортов
+cd frontend && npm ci && npm run typecheck && npm test && npm run build
+uv run ruff check . && uv run ruff format --check . && uv run mypy app
+uv run pytest app/tests/test_staff_web.py app/tests/test_candidate_pages.py
 ```
 
-В окружении worktree нет PostgreSQL, `uv`, установленных FastAPI/Jinja2 в
-системном Python и браузера Playwright, поэтому:
-- серверные интеграционные тесты маршрутов (200/редирект/403 на реальной
-  БД) остаются интегратору тикетов 27/30;
-- Playwright-сценарии `frontend/e2e/staff/cabinet.spec.ts` написаны, но не
-  запускались;
-- скриншоты в `docs/visual-baseline/staff/` не сняты (см. README каталога);
-- ручная проверка реального Telegram на телефоне и компьютере не
-  выполнялась.
+- `frontend/charts/chart.test.ts` и `frontend/shared/*.test.ts` — 24 теста
+  `node --test` (оси/округление/разрывы/числа/Москва/Mini App/Telegram/права/
+  оценки);
+- `app/tests/test_staff_web.py` — рендер всех 26 шаблонов, права вкладок,
+  экранирование, доступность графиков, контракты `staff.js`/`tg.js`, 375 px;
+- `frontend/e2e/staff/cabinet.spec.ts` — Playwright-сценарии организатора
+  против стенда с синтетической БД (`@demo.local`, демо-сид/`DEMO_MODE=true`);
+  в CI сейчас запускается `frontend/e2e/cabinet` против превью-стенда.
 
-## 8. Что не сделано / открытые вопросы
+## 8. Что осталось / открытые вопросы
 
-1. **Маршруты страниц и сборка контекста** — не добавлялись в `app/main.py`
-   по условию тикета; `app/web/staff.py` даёт реестр и фильтры, но
-   обработчики `GET /staff/**`, `GET /tg` и вызовы сервисов тикетов 24–26
-   должен подключить интегратор.
-2. **Общий каркас 27** — используется собственный `staff/base.html.j2`;
-   после слияния с 27 его можно заменить наследованием `base.html.j2` и
-   общим `asset_url`, сохранив блоки `content`/`scripts`.
-3. **Vue-острова** — перенесены ключевые компоненты (оценка, заметки ЦО,
+1. **Маршруты страниц** — подключены (`app/web/staff_pages.py` в
+   `app/main.py`); серверные проверки 200/редирект/403 выполняются тестами и
+   интеграционной приёмкой на тестовой БД.
+2. **Общий каркас 27** — `staff/base.html.j2` остаётся собственным каркасом
+   staff-страниц; он использует общий `asset_url`/`vite_entry` и общий
+   веб-слой, замена наследованием `base.html.j2` не обязательна.
+3. **Vue-острова** — ключевые компоненты перенесены (оценка, заметки ЦО,
    сценарий, список анкет, ЦО-формы, собеседования, чат, формы админки);
-   остальные экраны (дашборд, сайт, люди, роли, тест, журнал, рассылка,
-   задания) работают как Jinja + `staff.js`. Полный `vite build` не
-   запускался: в worktree нет `node_modules` и lock-файла; при сборке
-   используются существующие пакеты тикета 27/28.
-4. **Playwright/скриншоты и реальный Telegram** — подготовлены сценарии и
-   baseline-README; прогон на стенде с БД и реальным Telegram — за
-   приёмкой (30).
-5. **Старые хешированные чанки** — вне зоны 29 (решение 27/30).
+   остальные экраны работают как Jinja + `staff.js`. `npm run build`
+   собирает вход `staff` вместе с остальными; `frontend/package-lock.json`
+   зафиксирован.
+4. **Playwright/скриншоты и реальный Telegram** — сценарий
+   `frontend/e2e/staff/cabinet.spec.ts` и матрица baseline готовы; прогон на
+   стенде с демо-БД, снятие скриншотов и ручная проверка реального Telegram
+   остаются на приёмку (тикет 30).
+5. **Старые хешированные чанки** — раздаются веб-слоем из
+   `LEGACY_PUBLIC_DIR`/`legacy-public` (см. `docs/reference/pwa.md` и
+   `docs/deploy.md`), не входят в образ и монтируются read-only на сервере.

@@ -1,0 +1,63 @@
+# Всё, что не нужно внутри образа. Контекст целиком уезжает сборщику перед
+# первой командой — каждая строчка ещё и скорость и безопасность.
+
+.git
+.github
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+.coverage.*
+htmlcov
+coverage.xml
+*.egg-info
+
+node_modules
+frontend/node_modules
+.frontend-dist
+test-results
+playwright-report
+blob-report
+
+# Локальные настройки, секреты и резервные копии в образ не попадают.
+.env
+.env.*
+!.env.example
+!.env.production.example
+.owner-password.txt
+.preview-accounts*
+
+# Данные, загруженные файлы, дампы и старые ассеты.
+uploads
+backups
+backup
+dumps
+artifacts
+*.dump
+*.sql.gz
+*.sqlite
+*.db
+*.xlsx
+*.csv
+*.pdf
+legacy-public
+
+# Документация, тесты, инструменты разработки.
+docs
+specs
+.claude
+.agents
+.specify
+deploy/server-info.txt
+*.md
+!README.md
+app/tests
+frontend/e2e
+scripts
+
+.DS_Store
+*.log
