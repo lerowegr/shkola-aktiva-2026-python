@@ -13,10 +13,22 @@ from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from app.core.serialization import js_iso
-from app.core.time import msk_format, utcnow
+from app.core.time import as_utc, msk_format, utcnow
+from app.domain.assessment.rules import place_line, read_place
 from app.domain.notifications.notify import NotifyInput, NotifyOptions, notify
 from app.domain.stages import stage_state
-from app.models import Applications, Notifications, Seasons, Stagekind, Stages, UserRoles, Users, Userstatus
+from app.models import (
+    Applications,
+    AssessmentGroups,
+    AssessmentMembers,
+    Notifications,
+    Seasons,
+    Stagekind,
+    Stages,
+    UserRoles,
+    Users,
+    Userstatus,
+)
 
 DAY = timedelta(days=1)
 
@@ -81,3 +93,48 @@ def materialize_application_deadline(session: Session, now: datetime | None = No
         ],
         NotifyOptions(now=now),
     )
+
+
+def materialize_assessment_reminders(session: Session, now: datetime | None = None) -> int:
+    """Напоминание о центре оценки за сутки по опубликованному снимку места."""
+    now = as_utc(now or utcnow()).replace(tzinfo=None)
+    rows = session.execute(
+        select(AssessmentGroups, AssessmentMembers, Applications)
+        .join(Seasons, Seasons.id == AssessmentGroups.seasonId)
+        .join(AssessmentMembers, AssessmentMembers.groupId == AssessmentGroups.id)
+        .join(Applications, Applications.id == AssessmentMembers.applicationId)
+        .join(Users, Users.id == Applications.userId)
+        .where(
+            Seasons.isCurrent.is_(True),
+            AssessmentGroups.notifiedAt.is_not(None),
+            Applications.status == "SUBMITTED",
+            Users.status == Userstatus.ACTIVE,
+        )
+    ).all()
+    inputs: list[NotifyInput] = []
+    for group, _member, application in rows:
+        place = read_place(group.notified)
+        raw_starts = place.get("startsAt") if place else None
+        if not place or not isinstance(raw_starts, str) or not raw_starts:
+            continue
+        try:
+            starts_at = as_utc(raw_starts).replace(tzinfo=None)
+        except (TypeError, ValueError):
+            continue
+        if not within_day(starts_at, now):
+            continue
+        when = f"{msk_format(starts_at, 'd MMMM')} в {msk_format(starts_at, 'HH:mm')}"
+        body = " ".join(
+            part for part in (f"Центр оценки — {when} по Москве.", place_line(place), place.get("note") or "") if part
+        )
+        inputs.append(
+            NotifyInput(
+                user_id=application.userId,
+                category="SELECTION",
+                title="Напоминание о центре оценки",
+                body=body,
+                url="/cabinet",
+                key=f"assessment:{group.id}:{js_iso(starts_at)}:24h",
+            )
+        )
+    return notify(session, inputs, NotifyOptions(now=now))

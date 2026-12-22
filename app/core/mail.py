@@ -18,7 +18,7 @@ def send_mail(to: str, subject: str, text: str) -> None:
         logger.info("\n[письмо] кому: %s\n[письмо] тема: %s\n%s", to, subject, text)
         return
     message = EmailMessage()
-    message["From"] = settings.mail_from or "Школа Актива <no-reply@example.com>"
+    message["From"] = (settings.mail_from or "").strip() or "Школа Актива <no-reply@example.com>"
     message["To"] = to
     message["Subject"] = subject
     message.set_content(text)

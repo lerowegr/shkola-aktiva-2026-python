@@ -50,7 +50,13 @@ class PushTarget:
 
 
 class PushError(Exception):
+    """Ошибка push-провайдера: статус нужен разносчику для удаления подписки."""
+
     status_code: int | None = None
+
+    def __init__(self, message: str = "Ошибка push-провайдера", status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 @dataclass
@@ -64,7 +70,10 @@ class WorkerHooks:
     """Точки, которые заполняют доменные тикеты (15, 18), не создавая циклов."""
 
     keep_after_read: Callable[[str | None], bool] = lambda key: False
+    # Каналу важно знать, прочитан ли опрос приезда: его кнопка живёт только в Telegram.
+    keep_after_read_channel: Callable[[str | None, str], bool] | None = None
     message_url: Callable[[Notifications], str | None] = lambda notification: notification.url
+    arrival_notification_id: Callable[[Notifications, str], str | None] = lambda notification, channel: None
     attachment: Callable[[str | None], str | None] = lambda key: None
     reminder_current: Callable[[str | None, datetime], bool] = lambda key, now: True
     invite_current: Callable[[str | None, str, datetime], bool] = lambda key, user_id, now: True
@@ -131,17 +140,22 @@ def process_deliveries(
             session.commit()
             result.skipped += 1
 
-        if notification.readAt is not None and not hooks.keep_after_read(notification.key):
+        keep_after_read = (
+            hooks.keep_after_read_channel(notification.key, channel)
+            if hooks.keep_after_read_channel is not None
+            else hooks.keep_after_read(notification.key)
+        )
+        if notification.readAt is not None and not keep_after_read:
             skip("Прочитано на сайте раньше")
             continue
         if user.status != Userstatus.ACTIVE:
             skip("Доступ закрыт")
             continue
         if not hooks.reminder_current(notification.key, now):
-            skip("Напоминание больше не актуально")
+            skip("Напоминание о записи больше не актуально")
             continue
         if not hooks.invite_current(notification.key, delivery.userId, now):
-            skip("Приглашение больше не актуально")
+            skip("Приглашение на собеседование больше не актуально")
             continue
         if not hooks.participation_current(notification.key, delivery.userId, now):
             skip("Приглашение или напоминание об анкете участия больше не актуально")
@@ -151,6 +165,7 @@ def process_deliveries(
             title=notification.title,
             body=notification.body,
             url=hooks.message_url(notification),
+            arrival_notification_id=hooks.arrival_notification_id(notification, channel),
             attachment=hooks.attachment(notification.key),
         )
 
@@ -186,7 +201,13 @@ def process_deliveries(
                     except Exception as error:  # noqa: BLE001 - статус решает, жива ли подписка
                         status = getattr(error, "status_code", None)
                         if status in (404, 410):
-                            session.execute(delete(PushSubscriptions).where(PushSubscriptions.id == target.id))
+                            # Подписку уже могли удалить параллельно: ошибку удаления
+                            # не превращаем в повтор всей доставки.
+                            try:
+                                with session.begin_nested():
+                                    session.execute(delete(PushSubscriptions).where(PushSubscriptions.id == target.id))
+                            except Exception:  # noqa: BLE001 - мёртвую подписку удалим позже
+                                logger.warning("Не удалось удалить просроченную push-подписку %s", target.id)
                         else:
                             last_error = error
                 if delivered == 0:
@@ -198,7 +219,7 @@ def process_deliveries(
             session.execute(
                 update(NotificationDeliveries)
                 .where(NotificationDeliveries.id == delivery.id)
-                .values(status=Deliverystatus.SENT, sentAt=utcnow(), error=None)
+                .values(status=Deliverystatus.SENT, sentAt=now, error=None)
             )
             session.commit()
             result.sent += 1

@@ -3,17 +3,22 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import delete, exists, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.audit import write_audit
 from app.core.ids import new_cuid
-from app.core.time import utcnow
+from app.core.serialization import js_iso
+from app.core.time import as_utc, utcnow
+from app.domain.interviews import BOOKING_LOCK
 from app.domain.notifications.notify import NotifyInput, NotifyOptions, notify
-from app.domain.users.actor import display_name
+from app.domain.permissions import can
+from app.domain.stages import stage_state
+from app.domain.users.actor import display_name, load_user
 from app.models import (
     Applications,
     AssessmentGroups,
@@ -28,6 +33,8 @@ from app.models import (
     Reviews,
     Seasons,
     Settings,
+    StageDecisions,
+    Stages,
     UserRoles,
     Users,
     Userstatus,
@@ -233,7 +240,58 @@ def _job_id(season_id: str) -> str:
     return f"interview-reserve-invites:{season_id}"
 
 
-def _reserve_eligible(session: Session, season_id: str) -> list[dict[str, Any]]:
+_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
+RESERVE_LEASE = timedelta(milliseconds=120_000)
+
+
+def _parse_iso(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not _ISO_RE.fullmatch(value):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(UTC).replace(tzinfo=None)
+
+
+def _valid_job(data: Any) -> dict[str, Any] | None:
+    if not isinstance(data, dict):
+        return None
+    if not isinstance(data.get("seasonId"), str) or not isinstance(data.get("actorId"), str):
+        return None
+    ids = data.get("applicationIds")
+    if not isinstance(ids, list) or not all(isinstance(item, str) for item in ids):
+        return None
+    if _parse_iso(data.get("sendAt")) is None:
+        return None
+    if data.get("status") not in ("PENDING", "RUNNING", "DONE"):
+        return None
+    lease = data.get("leaseUntil")
+    if lease is not None and _parse_iso(lease) is None:
+        return None
+    sent = data.get("sent")
+    if sent is not None and (isinstance(sent, bool) or not isinstance(sent, int) or sent < 0):
+        return None
+    return dict(data)
+
+
+def _load_job(
+    session: Session, season_id: str, *, refresh: bool = False
+) -> tuple[Settings | None, dict[str, Any] | None]:
+    query = select(Settings).where(Settings.id == _job_id(season_id))
+    if refresh:
+        query = query.execution_options(populate_existing=True)
+    setting = session.execute(query).scalar_one_or_none()
+    if setting is None:
+        return None, None
+    return setting, _valid_job(setting.data)
+
+
+def _reserve_eligible(
+    session: Session, season_id: str, application_ids: list[str] | None = None
+) -> list[dict[str, Any]]:
     """Прошедшие ЦО из резервных подгрупп без записи, роли и приглашения."""
     reserve_members = (
         select(AssessmentMembers.applicationId)
@@ -241,7 +299,7 @@ def _reserve_eligible(session: Session, season_id: str) -> list[dict[str, Any]]:
         .join(AssessmentSessions, AssessmentSessions.id == AssessmentGroups.sessionId)
         .where(AssessmentGroups.seasonId == season_id, AssessmentSessions.reserve.is_(True))
     )
-    rows = session.execute(
+    query = (
         select(Applications, Users)
         .join(Users, Users.id == Applications.userId)
         .join(AssessmentInvites, AssessmentInvites.applicationId == Applications.id)
@@ -255,38 +313,42 @@ def _reserve_eligible(session: Session, season_id: str) -> list[dict[str, Any]]:
             ~exists().where(
                 InterviewBookings.applicationId == Applications.id, InterviewBookings.cancelledAt.is_(None)
             ),
+            ~exists().where(
+                StageDecisions.applicationId == Applications.id,
+                StageDecisions.stageKind == "INTERVIEW",
+                StageDecisions.publishedAt.is_not(None),
+            ),
             ~exists().where(UserRoles.userId == Users.id),
             ~exists().where(Notifications.userId == Users.id, Notifications.key == f"interview-invite:{season_id}"),
         )
-    ).all()
-    result = [
+        .order_by(Applications.lastName.asc(), Applications.firstName.asc())
+    )
+    if application_ids is not None:
+        query = query.where(Applications.id.in_(application_ids))
+    rows = session.execute(query).all()
+    return [
         {
             "applicationId": app.id,
             "userId": user.id,
-            "name": " ".join(p for p in (app.lastName, app.firstName, app.middleName) if p) or "Без имени",
+            "name": " ".join(part for part in (app.lastName, app.firstName, app.middleName) if part) or "Без имени",
             "faculty": user.faculty,
         }
         for app, user in rows
     ]
-    result.sort(key=lambda item: str(item["name"]).casefold())
-    return result
 
 
 def preview_reserve_invitations(session: Session, season_id: str) -> dict[str, Any]:
-    setting = session.get(Settings, _job_id(season_id))
-    data = setting.data if setting is not None and isinstance(setting.data, dict) else None
+    _setting, job = _load_job(session, season_id)
+    people = _reserve_eligible(session, season_id)
     return {
-        "people": [
-            {"applicationId": p["applicationId"], "name": p["name"], "faculty": p["faculty"]}
-            for p in _reserve_eligible(session, season_id)
-        ],
+        "people": [{"applicationId": p["applicationId"], "name": p["name"], "faculty": p["faculty"]} for p in people],
         "scheduled": None
-        if not data
+        if job is None
         else {
-            "sendAt": data.get("sendAt"),
-            "status": data.get("status"),
-            "count": len(data.get("applicationIds", [])),
-            "sent": data.get("sent", 0),
+            "sendAt": job["sendAt"],
+            "status": job["status"],
+            "count": len(job["applicationIds"]),
+            "sent": job.get("sent") or 0,
         },
     }
 
@@ -294,37 +356,42 @@ def preview_reserve_invitations(session: Session, season_id: str) -> dict[str, A
 def schedule_reserve_invitations(
     session: Session, season_id: str, actor_id: str, send_at: datetime, now: datetime | None = None
 ) -> dict[str, Any]:
-    now = now or utcnow()
-    if send_at.tzinfo is not None:
-        send_at = send_at.astimezone(__import__("datetime").timezone.utc).replace(tzinfo=None)
-    msk_hour = (send_at + timedelta(hours=3)).hour
-    msk_minute = (send_at + timedelta(hours=3)).minute
-    if send_at <= now or send_at - now > timedelta(days=7) or msk_hour != 8 or msk_minute != 0:
+    now = as_utc(now or utcnow()).replace(tzinfo=None)
+    send_at = as_utc(send_at).replace(tzinfo=None)
+    actor = load_user(session, actor_id)
+    if actor is None or actor.status != "ACTIVE" or not can(actor, "interviews.manage"):
+        return {"ok": False, "message": "Нет права приглашать на собеседования."}
+    local = send_at + timedelta(hours=3)
+    if send_at <= now or send_at - now > timedelta(days=7) or local.hour != 8 or local.minute != 0 or local.second != 0:
         return {"ok": False, "message": "Выберите будущую дату в 08:00 по Москве в пределах недели."}
-    existing = session.get(Settings, _job_id(season_id))
-    if existing is not None and isinstance(existing.data, dict) and existing.data.get("status") != "DONE":
+
+    session.execute(text(f"SELECT pg_advisory_xact_lock({BOOKING_LOCK})"))
+    setting, existing = _load_job(session, season_id, refresh=True)
+    if existing is not None and existing["status"] != "DONE":
+        session.commit()
         return {"ok": False, "message": "Рассылка резерву уже запланирована. Дождитесь её выполнения."}
     people = _reserve_eligible(session, season_id)
     if not people:
+        session.commit()
         return {"ok": False, "message": "Нет новых участников резервного ЦО без записи и приглашения."}
-    data = {
+    data: dict[str, Any] = {
         "seasonId": season_id,
         "actorId": actor_id,
         "applicationIds": [p["applicationId"] for p in people],
-        "sendAt": send_at.isoformat(),
+        "sendAt": js_iso(send_at),
         "status": "PENDING",
     }
-    if existing is None:
+    if setting is None:
         session.add(Settings(id=_job_id(season_id), data=data, updatedAt=utcnow()))
     else:
-        existing.data, existing.updatedAt = data, utcnow()
+        setting.data, setting.updatedAt = data, utcnow()
     write_audit(
         session,
         actor_id=actor_id,
         action="interview.reserve_invites_schedule",
         entity_type="season",
         entity_id=season_id,
-        meta={"count": len(people), "sendAt": send_at.isoformat()},
+        meta={"count": len(people), "sendAt": data["sendAt"], "applicationIds": data["applicationIds"]},
     )
     session.commit()
     return {
@@ -335,43 +402,84 @@ def schedule_reserve_invitations(
 
 
 def materialize_reserve_invitations(session: Session, now: datetime | None = None) -> int:
-    now = now or utcnow()
+    now = as_utc(now or utcnow()).replace(tzinfo=None)
     season = session.execute(select(Seasons).where(Seasons.isCurrent.is_(True)).limit(1)).scalar_one_or_none()
     if season is None:
         return 0
-    setting = session.get(Settings, _job_id(season.id))
-    if setting is None or not isinstance(setting.data, dict):
+    stage = session.execute(
+        select(Stages).where(Stages.seasonId == season.id, Stages.kind == "INTERVIEW").limit(1)
+    ).scalar_one_or_none()
+    if stage is None or stage_state(stage, now) != "open":
         return 0
-    data = dict(setting.data)
-    if data.get("status") != "PENDING" or datetime.fromisoformat(str(data["sendAt"])) > now:
+    _setting, initial = _load_job(session, season.id)
+    if initial is None or initial["status"] == "DONE":
         return 0
-    ids = set(data.get("applicationIds", []))
-    people = [p for p in _reserve_eligible(session, season.id) if p["applicationId"] in ids]
+    initial_send = _parse_iso(initial["sendAt"])
+    if initial_send is None or initial_send > now:
+        return 0
+
+    session.execute(text(f"SELECT pg_advisory_xact_lock({BOOKING_LOCK})"))
+    setting, parsed = _load_job(session, season.id, refresh=True)
+    if setting is None or parsed is None:
+        session.commit()
+        return 0
+    send_at = _parse_iso(parsed["sendAt"])
+    if send_at is None or send_at > now or parsed["status"] == "DONE":
+        session.commit()
+        return 0
+    if parsed["status"] == "RUNNING":
+        lease = _parse_iso(parsed.get("leaseUntil"))
+        if lease is not None and lease > now:
+            session.commit()
+            return 0
+    job = dict(parsed)
+    job["status"] = "RUNNING"
+    job["leaseUntil"] = js_iso(now + RESERVE_LEASE)
+    setting.data = job
+    setting.updatedAt = utcnow()
+    session.commit()
+
+    job_season_id = str(job["seasonId"])
+    application_ids = [str(item) for item in job["applicationIds"]]
+    people = _reserve_eligible(session, job_season_id, application_ids)
     sent = notify(
         session,
         [
             NotifyInput(
-                user_id=p["userId"],
+                user_id=person["userId"],
                 category="SELECTION",
-                title="Приглашение на собеседование в Школу Актива",
-                body="Привет!\n\nТы прошёл центр оценки — приглашаем на последний этап отбора, собеседование. Выбери в личном кабинете удобный корпус, день и время.",
+                title="Приглашение на собеседование в Школе Актива",
+                body=(
+                    "Привет!\n\nТы прошёл центр оценки — приглашаем на последний этап отбора, собеседование. "
+                    "Выбери в личном кабинете удобный корпус, день и время на этой неделе, с 3 по 8 ноября. "
+                    "Ограничений по факультетам нет.\n\nЗапись на каждый день закрывается в 20:00 по Москве накануне. "
+                    "Перезаписаться можно только 1 раз и не позднее 18:00 по Москве накануне собеседования.\n\n"
+                    "Точное место встречи и подробности тебе напишут в личные сообщения за 5 минут до начала.\n\n"
+                    "Ждём твою запись!"
+                ),
                 url="/cabinet/interview",
-                key=f"interview-invite:{season.id}",
+                key=f"interview-invite:{job_season_id}",
             )
-            for p in people
+            for person in people
         ],
         NotifyOptions(now=now, urgent=True, deliver_at=now),
     )
-    data["sent"] = int(data.get("sent", 0)) + sent
-    data["status"] = "DONE" if sent >= len(people) else "PENDING"
-    setting.data, setting.updatedAt = data, utcnow()
+    remaining = _reserve_eligible(session, job_season_id, application_ids)
+    final = dict(job)
+    final["sent"] = int(job.get("sent") or 0) + sent
+    final["status"] = "PENDING" if remaining else "DONE"
+    final["leaseUntil"] = None
+    setting, _ = _load_job(session, job_season_id, refresh=True)
+    if setting is not None:
+        setting.data = final
+        setting.updatedAt = utcnow()
     write_audit(
         session,
-        actor_id=data.get("actorId"),
+        actor_id=str(job["actorId"]),
         action="interview.reserve_invites_send",
         entity_type="season",
-        entity_id=season.id,
-        meta={"sent": sent, "remaining": len(people) - sent},
+        entity_id=job_season_id,
+        meta={"sent": sent, "remaining": len(remaining), "scheduledAt": job["sendAt"]},
     )
     session.commit()
     return sent

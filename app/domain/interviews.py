@@ -3,26 +3,33 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, exists, func, select, text
 from sqlalchemy.orm import Session
 
+from app.core.audit import write_audit
 from app.core.ids import new_cuid
 from app.core.time import as_utc, msk_day_key, msk_format, utcnow
 from app.domain.decisions.decisions import candidate_decision
 from app.domain.notifications.notify import NotifyInput, NotifyOptions, notify
+from app.domain.permissions import can
 from app.domain.stages import stage_state
+from app.domain.users.actor import load_user
 from app.models import (
     Applications,
     AssessmentInvites,
     InterviewBookings,
     InterviewSlots,
+    Notifications,
     Reviews,
     Seasons,
     SlotInterviewers,
+    StageDecisions,
     Stages,
+    UserRoles,
     Users,
     Userstatus,
 )
@@ -81,8 +88,6 @@ def _normalized_name(name: str) -> str:
 
 
 def valid_interval(row: dict[str, Any]) -> bool:
-    import re
-
     date, start, end = str(row.get("date", "")), str(row.get("from", "")), str(row.get("to", ""))
     if (
         not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date)
@@ -675,10 +680,9 @@ def interview_invitation_text(opens_at: datetime | None, state: str) -> str:
 def _invitation_people(
     session: Session, season_id: str, now: datetime, extra_key: str | None = None
 ) -> list[dict[str, Any]]:
-    from app.models import Notifications, UserRoles
-
-    rows = session.execute(
-        select(Applications, Users, AssessmentInvites)
+    del now  # выборка адресатов не зависит от текущего момента
+    query = (
+        select(Applications, Users)
         .join(Users, Users.id == Applications.userId)
         .join(AssessmentInvites, AssessmentInvites.applicationId == Applications.id)
         .where(
@@ -690,33 +694,18 @@ def _invitation_people(
             ~exists().where(
                 InterviewBookings.applicationId == Applications.id, InterviewBookings.cancelledAt.is_(None)
             ),
+            ~exists().where(
+                StageDecisions.applicationId == Applications.id,
+                StageDecisions.stageKind == "INTERVIEW",
+                StageDecisions.publishedAt.is_not(None),
+            ),
             ~exists().where(UserRoles.userId == Users.id),
         )
-    ).all()
-    result = []
-    for app, user, _invite in rows:
-        has_decision = (
-            session.execute(
-                select(func.count()).select_from(Applications).where(Applications.id == app.id)
-            ).scalar_one()
-            >= 0
-        )
-        if has_decision:
-            from app.domain.decisions.decisions import candidate_decision
-
-            if candidate_decision(session, user.id, season_id, "INTERVIEW") is not None:
-                continue
-        if (
-            extra_key
-            and session.execute(
-                select(func.count())
-                .select_from(Notifications)
-                .where(Notifications.userId == user.id, Notifications.key == extra_key)
-            ).scalar_one()
-        ):
-            continue
-        result.append({"applicationId": app.id, "userId": user.id})
-    return result
+    )
+    if extra_key:
+        query = query.where(~exists().where(Notifications.userId == Users.id, Notifications.key == extra_key))
+    rows = session.execute(query).all()
+    return [{"applicationId": application.id, "userId": user.id} for application, user in rows]
 
 
 def interview_invite_context(session: Session, season_id: str, now: datetime | None = None) -> dict[str, Any] | None:
@@ -734,7 +723,10 @@ def interview_invite_context(session: Session, season_id: str, now: datetime | N
     slots = (
         session.execute(
             select(InterviewSlots).where(
-                InterviewSlots.seasonId == season_id, InterviewSlots.archivedAt.is_(None), InterviewSlots.startsAt > now
+                InterviewSlots.seasonId == season_id,
+                InterviewSlots.archivedAt.is_(None),
+                InterviewSlots.capacity == 1,
+                InterviewSlots.startsAt > now,
             )
         )
         .scalars()
@@ -742,17 +734,18 @@ def interview_invite_context(session: Session, season_id: str, now: datetime | N
     )
     available = 0
     for slot in slots:
-        if can_book(slot.startsAt, now):
-            interviewers = session.execute(
-                select(func.count()).select_from(SlotInterviewers).where(SlotInterviewers.slotId == slot.id)
-            ).scalar_one()
-            active = session.execute(
-                select(func.count())
-                .select_from(InterviewBookings)
-                .where(InterviewBookings.slotId == slot.id, InterviewBookings.cancelledAt.is_(None))
-            ).scalar_one()
-            if interviewers == 1 and active == 0:
-                available += 1
+        if not can_book(slot.startsAt, now):
+            continue
+        interviewers = session.execute(
+            select(func.count()).select_from(SlotInterviewers).where(SlotInterviewers.slotId == slot.id)
+        ).scalar_one()
+        active = session.execute(
+            select(func.count())
+            .select_from(InterviewBookings)
+            .where(InterviewBookings.slotId == slot.id, InterviewBookings.cancelledAt.is_(None))
+        ).scalar_one()
+        if interviewers == 1 and active == 0:
+            available += 1
     state = stage_state(stage, now)
     return {
         "stageId": stage.id,
@@ -764,12 +757,39 @@ def interview_invite_context(session: Session, season_id: str, now: datetime | N
     }
 
 
-def send_interview_invitations(session: Session, season_id: str, now: datetime | None = None) -> dict[str, Any]:
+def preview_invitations(session: Session, season_id: str, now: datetime | None = None) -> dict[str, Any] | None:
+    ctx = interview_invite_context(session, season_id, now)
+    if ctx is None:
+        return None
+    return {
+        "count": len(ctx["people"]),
+        "availableSlots": ctx["availableSlots"],
+        "state": ctx["state"],
+        "opensAt": ctx["opensAt"],
+        "text": ctx["text"],
+    }
+
+
+def send_interview_invitations(
+    session: Session, season_id: str, actor_id: str, now: datetime | None = None
+) -> dict[str, Any]:
     now = now or utcnow()
+    actor = load_user(session, actor_id)
+    if actor is None or actor.status != "ACTIVE" or not can(actor, "interviews.manage"):
+        return {"ok": False, "message": "Нет права приглашать на собеседования."}
     ctx = interview_invite_context(session, season_id, now)
     if ctx is None:
         return {"ok": False, "message": "Этап собеседования не создан."}
-    key = f"interview-invite:{season_id}"
+    write_audit(
+        session,
+        actor_id=actor_id,
+        action="interview.invites_send",
+        entity_type="stage",
+        entity_id=ctx["stageId"],
+        meta={"requestedCount": len(ctx["people"]), "state": ctx["state"]},
+    )
+    # Аудит фиксируем до рассылки и отдельно: сбой notify не отменяет журнал.
+    session.commit()
     count = notify(
         session,
         [
@@ -779,7 +799,7 @@ def send_interview_invitations(session: Session, season_id: str, now: datetime |
                 title="Приглашение на собеседование в Школу Актива",
                 body=ctx["text"],
                 url="/cabinet/interview",
-                key=key,
+                key=f"interview-invite:{season_id}",
             )
             for person in ctx["people"]
         ],
@@ -788,12 +808,34 @@ def send_interview_invitations(session: Session, season_id: str, now: datetime |
     return {"ok": True, "count": count, "message": f"Создано приглашений: {count}."}
 
 
+def due_reminders(bookings: list[Any], now: datetime) -> list[dict[str, str]]:
+    """Пары «запись — вид напоминания»: 24 часа и час до начала."""
+    now_utc = as_utc(now)
+    result: list[dict[str, str]] = []
+    for booking in bookings:
+        if isinstance(booking, dict):
+            booking_id = str(booking["id"])
+            starts_at = booking["startsAt"]
+        else:
+            booking_id = str(booking.id)
+            starts_at = booking.startsAt
+        left = as_utc(starts_at) - now_utc
+        if left <= timedelta(0):
+            continue
+        if left <= timedelta(hours=24):
+            result.append({"bookingId": booking_id, "kind": "24h"})
+        if left <= timedelta(hours=1):
+            result.append({"bookingId": booking_id, "kind": "1h"})
+    return result
+
+
 def materialize_interview_reminders(session: Session, now: datetime | None = None) -> int:
-    now = now or utcnow()
+    now = as_utc(now or utcnow()).replace(tzinfo=None)
     rows = session.execute(
-        select(InterviewBookings, InterviewSlots, Applications)
+        select(InterviewBookings, InterviewSlots, Applications, AssessmentInvites)
         .join(InterviewSlots, InterviewSlots.id == InterviewBookings.slotId)
         .join(Applications, Applications.id == InterviewBookings.applicationId)
+        .outerjoin(AssessmentInvites, AssessmentInvites.applicationId == Applications.id)
         .where(
             InterviewBookings.cancelledAt.is_(None),
             InterviewSlots.archivedAt.is_(None),
@@ -801,50 +843,21 @@ def materialize_interview_reminders(session: Session, now: datetime | None = Non
             InterviewSlots.startsAt <= now + timedelta(hours=36),
         )
     ).all()
-    inputs: list[NotifyInput] = []
-    for booking, slot, application in rows:
+    deadline_inputs: list[NotifyInput] = []
+    meeting_inputs: list[NotifyInput] = []
+    daily_inputs: list[NotifyInput] = []
+    hourly_inputs: list[NotifyInput] = []
+    for booking, slot, application, invite in rows:
         left = slot.startsAt - now
         place = interview_place(slot)
-        if left <= timedelta(hours=24):
-            inputs.append(
-                NotifyInput(
-                    user_id=application.userId,
-                    category="SELECTION",
-                    title="Напоминание о собеседовании",
-                    body=f"{msk_format(slot.startsAt, 'd MMMM')}, в {msk_format(slot.startsAt, 'HH:mm')}, {place}.",
-                    url="/cabinet/interview",
-                    key=f"booking:{booking.id}:24h",
-                )
-            )
-        if left <= timedelta(hours=1):
-            inputs.append(
-                NotifyInput(
-                    user_id=application.userId,
-                    category="SELECTION",
-                    title="Собеседование через час",
-                    body=f"В {msk_format(slot.startsAt, 'HH:mm')}, {place}. Ждём вас!",
-                    url="/cabinet/interview",
-                    key=f"booking:{booking.id}:1h",
-                )
-            )
-        if left <= timedelta(minutes=5):
-            interviewers = (
-                session.execute(select(SlotInterviewers).where(SlotInterviewers.slotId == slot.id)).scalars().all()
-            )
-            for item in interviewers:
-                inputs.append(
-                    NotifyInput(
-                        user_id=item.userId,
-                        category="SYSTEM",
-                        title="Собеседование через 5 минут — напишите участнику",
-                        body=f"В {msk_format(slot.startsAt, 'HH:mm')}, {place}. Отправьте участнику точное место и подробности встречи в личные сообщения.",
-                        url=f"/staff/applications/{application.id}?stage=INTERVIEW",
-                        key=f"booking:{booking.id}:meeting-place",
-                    )
-                )
         deadline = change_deadline(slot.startsAt)
-        if application.interviewReschedulesUsed < 1 and deadline - timedelta(hours=2) <= now < deadline:
-            inputs.append(
+        if (
+            invite is not None
+            and invite.attended
+            and application.interviewReschedulesUsed < 1
+            and deadline - timedelta(hours=2) <= now < deadline
+        ):
+            deadline_inputs.append(
                 NotifyInput(
                     user_id=application.userId,
                     category="SELECTION",
@@ -854,4 +867,123 @@ def materialize_interview_reminders(session: Session, now: datetime | None = Non
                     key=f"booking:{booking.id}:change-deadline",
                 )
             )
-    return notify(session, inputs, NotifyOptions(now=now, urgent=True))
+        if timedelta(0) < left <= timedelta(minutes=5):
+            interviewers = (
+                session.execute(select(SlotInterviewers).where(SlotInterviewers.slotId == slot.id)).scalars().all()
+            )
+            for item in interviewers:
+                meeting_inputs.append(
+                    NotifyInput(
+                        user_id=item.userId,
+                        category="SYSTEM",
+                        title="Собеседование через 5 минут — напишите участнику",
+                        body=f"В {msk_format(slot.startsAt, 'HH:mm')}, {place}. Отправьте участнику точное место и подробности встречи в личные сообщения.",
+                        url=f"/staff/applications/{application.id}?stage=INTERVIEW",
+                        key=f"booking:{booking.id}:meeting-place",
+                    )
+                )
+        if timedelta(0) < left <= timedelta(hours=24):
+            daily_inputs.append(
+                NotifyInput(
+                    user_id=application.userId,
+                    category="SELECTION",
+                    title="Напоминание о собеседовании",
+                    body=f"{msk_format(slot.startsAt, 'd MMMM')}, в {msk_format(slot.startsAt, 'HH:mm')}, {place}.",
+                    url="/cabinet/interview",
+                    key=f"booking:{booking.id}:24h",
+                )
+            )
+        if timedelta(0) < left <= timedelta(hours=1):
+            hourly_inputs.append(
+                NotifyInput(
+                    user_id=application.userId,
+                    category="SELECTION",
+                    title="Собеседование через час",
+                    body=f"В {msk_format(slot.startsAt, 'HH:mm')}, {place}. Ждём вас!",
+                    url="/cabinet/interview",
+                    key=f"booking:{booking.id}:1h",
+                )
+            )
+            interviewers = (
+                session.execute(select(SlotInterviewers).where(SlotInterviewers.slotId == slot.id)).scalars().all()
+            )
+            for item in interviewers:
+                hourly_inputs.append(
+                    NotifyInput(
+                        user_id=item.userId,
+                        category="SYSTEM",
+                        title="Собеседование через час",
+                        body=f"В {msk_format(slot.startsAt, 'HH:mm')}, {place}",
+                        url=f"/staff/applications/{application.id}?stage=INTERVIEW",
+                        key=f"booking:{booking.id}:1h",
+                    )
+                )
+    total = 0
+    groups: list[tuple[list[NotifyInput], NotifyOptions]] = [
+        (deadline_inputs, NotifyOptions(now=now, urgent=True)),
+        (meeting_inputs, NotifyOptions(now=now, urgent=True)),
+        (daily_inputs, NotifyOptions(now=now)),
+        (hourly_inputs, NotifyOptions(now=now, urgent=True)),
+    ]
+    for inputs, options in groups:
+        if inputs:
+            total += notify(session, inputs, options)
+    return total
+
+
+def interview_reminder_is_current(session: Session, key: str | None, now: datetime | None = None) -> bool:
+    match = re.match(r"^booking:([^:]+):(24h|1h|change-deadline|meeting-place)$", key or "")
+    if not match:
+        return True
+    now = as_utc(now or utcnow()).replace(tzinfo=None)
+    booking_id, kind = match.group(1), match.group(2)
+    row = session.execute(
+        select(InterviewBookings, InterviewSlots, Applications, AssessmentInvites)
+        .join(InterviewSlots, InterviewSlots.id == InterviewBookings.slotId)
+        .join(Applications, Applications.id == InterviewBookings.applicationId)
+        .outerjoin(AssessmentInvites, AssessmentInvites.applicationId == Applications.id)
+        .where(InterviewBookings.id == booking_id)
+    ).first()
+    if row is None:
+        return False
+    booking, slot, application, invite = row
+    if booking.cancelledAt is not None or slot.startsAt <= now:
+        return False
+    if kind == "meeting-place":
+        return slot.startsAt - now <= timedelta(minutes=5)
+    if kind != "change-deadline":
+        return True
+    deadline = change_deadline(slot.startsAt)
+    return bool(
+        invite is not None
+        and invite.attended
+        and application.interviewReschedulesUsed < 1
+        and deadline - timedelta(hours=2) <= now < deadline
+    )
+
+
+def interview_invite_is_current(session: Session, key: str | None, user_id: str, now: datetime | None = None) -> bool:
+    del now
+    match = re.match(r"^interview-invite:(.+)$", key or "")
+    if not match:
+        return True
+    found = session.execute(
+        select(Applications.id)
+        .join(AssessmentInvites, AssessmentInvites.applicationId == Applications.id)
+        .where(
+            Applications.seasonId == match.group(1),
+            Applications.userId == user_id,
+            Applications.status == "SUBMITTED",
+            AssessmentInvites.attended.is_(True),
+            ~exists().where(
+                InterviewBookings.applicationId == Applications.id, InterviewBookings.cancelledAt.is_(None)
+            ),
+            ~exists().where(
+                StageDecisions.applicationId == Applications.id,
+                StageDecisions.stageKind == "INTERVIEW",
+                StageDecisions.publishedAt.is_not(None),
+            ),
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    return found is not None
