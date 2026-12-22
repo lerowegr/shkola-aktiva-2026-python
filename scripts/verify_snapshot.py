@@ -271,9 +271,7 @@ def snapshot_sequences(conn: Connection, schema: str = "public") -> dict[str, di
     ]
     result: dict[str, dict[str, Any]] = {}
     for name in names:
-        row = conn.execute(
-            text(f"SELECT last_value, is_called FROM {quote_ident(schema)}.{quote_ident(name)}")
-        ).one()
+        row = conn.execute(text(f"SELECT last_value, is_called FROM {quote_ident(schema)}.{quote_ident(name)}")).one()
         result[name] = {"last_value": int(row[0]), "is_called": bool(row[1])}
     return result
 
@@ -393,8 +391,8 @@ def snapshot_aggregates(conn: Connection, schema: str = "public") -> dict[str, A
                 SELECT s.slug, s.year, s."isCurrent",
                        count(a.id) AS applications,
                        count(a.id) FILTER (WHERE a.status = 'SUBMITTED') AS submitted
-                FROM {t['seasons']} s
-                LEFT JOIN {t['applications']} a ON a."seasonId" = s.id
+                FROM {t["seasons"]} s
+                LEFT JOIN {t["applications"]} a ON a."seasonId" = s.id
                 GROUP BY s.id, s.slug, s.year, s."isCurrent"
                 ORDER BY s.slug NULLS FIRST, s.year NULLS FIRST
                 """,
@@ -418,7 +416,7 @@ def snapshot_aggregates(conn: Connection, schema: str = "public") -> dict[str, A
             conn,
             f"""
             SELECT "stageKind", "outcome", ("publishedAt" IS NOT NULL) AS published, count(*)
-            FROM {t['stage_decisions']}
+            FROM {t["stage_decisions"]}
             GROUP BY 1, 2, 3
             ORDER BY 1, 2, 3
             """,
@@ -430,7 +428,7 @@ def snapshot_aggregates(conn: Connection, schema: str = "public") -> dict[str, A
                 SELECT count(*),
                        count(*) FILTER (WHERE "cancelledAt" IS NULL),
                        count(*) FILTER (WHERE "cancelledAt" IS NOT NULL)
-                FROM {t['interview_bookings']}
+                FROM {t["interview_bookings"]}
                 """,
             ),
             "slots": _query_rows(
@@ -439,14 +437,14 @@ def snapshot_aggregates(conn: Connection, schema: str = "public") -> dict[str, A
                 SELECT count(*),
                        count(*) FILTER (WHERE "archivedAt" IS NOT NULL),
                        coalesce(sum(capacity), 0)
-                FROM {t['interview_slots']}
+                FROM {t["interview_slots"]}
                 """,
             ),
             "assessment_invites": _query_rows(
                 conn,
                 f"""
                 SELECT "answer", "attended", "reserveQueued", count(*)
-                FROM {t['assessment_invites']}
+                FROM {t["assessment_invites"]}
                 GROUP BY 1, 2, 3
                 ORDER BY 1 NULLS FIRST, 2, 3
                 """,
@@ -458,7 +456,7 @@ def snapshot_aggregates(conn: Connection, schema: str = "public") -> dict[str, A
                 conn,
                 f"""
                 SELECT "answer", "attended", count(*)
-                FROM {t['assessment_invites']}
+                FROM {t["assessment_invites"]}
                 GROUP BY 1, 2
                 ORDER BY 1 NULLS FIRST, 2
                 """,
@@ -467,7 +465,7 @@ def snapshot_aggregates(conn: Connection, schema: str = "public") -> dict[str, A
                 conn,
                 f"""
                 SELECT "attending", ("submittedAt" IS NOT NULL) AS submitted, count(*)
-                FROM {t['participation']}
+                FROM {t["participation"]}
                 GROUP BY 1, 2
                 ORDER BY 1 NULLS FIRST, 2
                 """,
@@ -478,7 +476,7 @@ def snapshot_aggregates(conn: Connection, schema: str = "public") -> dict[str, A
                 conn,
                 f"""
                 SELECT "channel", "status", count(*)
-                FROM {t['notification_deliveries']}
+                FROM {t["notification_deliveries"]}
                 GROUP BY 1, 2
                 ORDER BY 1, 2
                 """,
@@ -488,7 +486,7 @@ def snapshot_aggregates(conn: Connection, schema: str = "public") -> dict[str, A
                 f"""
                 SELECT count(*), coalesce(sum("attempts"), 0),
                        count(*) FILTER (WHERE "status" = 'PENDING')
-                FROM {t['notification_deliveries']}
+                FROM {t["notification_deliveries"]}
                 """,
             ),
             "notifications": _query_rows(
@@ -505,9 +503,9 @@ def snapshot_aggregates(conn: Connection, schema: str = "public") -> dict[str, A
                 f"""
                 SELECT c."stageKind", count(*), coalesce(sum(rs.score), 0),
                        coalesce(min(rs.score), 0), coalesce(max(rs.score), 0)
-                FROM {t['review_scores']} rs
-                JOIN {t['reviews']} r ON r.id = rs."reviewId"
-                JOIN {t['criteria']} c ON c.id = rs."criterionId"
+                FROM {t["review_scores"]} rs
+                JOIN {t["reviews"]} r ON r.id = rs."reviewId"
+                JOIN {t["criteria"]} c ON c.id = rs."criterionId"
                 GROUP BY 1
                 ORDER BY 1
                 """,
@@ -517,19 +515,17 @@ def snapshot_aggregates(conn: Connection, schema: str = "public") -> dict[str, A
                 f"""
                 SELECT "stageKind", count(*),
                        count(*) FILTER (WHERE comment IS NOT NULL AND comment <> '')
-                FROM {t['reviews']}
+                FROM {t["reviews"]}
                 GROUP BY 1
                 ORDER BY 1
                 """,
             ),
             "criteria": _query_scalar(conn, f"SELECT count(*) FROM {t['criteria']}"),
             "markers": _query_scalar(conn, f"SELECT count(*) FROM {t['markers']}"),
-            "game_results": _query_rows(
-                conn, f'SELECT count(*), coalesce(sum(score), 0) FROM {t["game_results"]}'
-            ),
+            "game_results": _query_rows(conn, f"SELECT count(*), coalesce(sum(score), 0) FROM {t['game_results']}"),
             "quiz_attempts": _query_rows(
                 conn,
-                f'SELECT count(*), coalesce(sum(score), 0), coalesce(sum(total), 0) FROM {t["quiz_attempts"]}',
+                f"SELECT count(*), coalesce(sum(score), 0), coalesce(sum(total), 0) FROM {t['quiz_attempts']}",
             ),
             "daily_solutions": _query_scalar(conn, f"SELECT count(*) FROM {t['daily_solutions']}"),
         },
@@ -538,7 +534,7 @@ def snapshot_aggregates(conn: Connection, schema: str = "public") -> dict[str, A
                 conn,
                 f"""
                 SELECT "stageKind", "outcome", count(*)
-                FROM {t['stage_decisions']}
+                FROM {t["stage_decisions"]}
                 WHERE "publishedAt" IS NOT NULL
                 GROUP BY 1, 2
                 ORDER BY 1, 2
@@ -549,16 +545,12 @@ def snapshot_aggregates(conn: Connection, schema: str = "public") -> dict[str, A
             "site_images": _query_scalar(conn, f"SELECT count(*) FROM {t['site_images']}"),
         },
         "files": {
-            "uploads": _query_rows(
-                conn, f'SELECT count(*), coalesce(sum(size), 0) FROM {t["uploads"]}'
-            ),
+            "uploads": _query_rows(conn, f"SELECT count(*), coalesce(sum(size), 0) FROM {t['uploads']}"),
             "submissions": _query_rows(
                 conn,
                 f'SELECT count(*), count(*) FILTER (WHERE "uploadId" IS NOT NULL) FROM {t["submissions"]}',
             ),
-            "avatars": _query_scalar(
-                conn, f'SELECT count(*) FROM {t["users"]} WHERE "avatarKey" IS NOT NULL'
-            ),
+            "avatars": _query_scalar(conn, f'SELECT count(*) FROM {t["users"]} WHERE "avatarKey" IS NOT NULL'),
         },
     }
     return {"available": True, **aggregates}
@@ -755,9 +747,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines.append("")
     aggregate_status = "Совпали: " + ("да" if report["aggregates"]["match"] else "НЕТ")
     if report["aggregates"]["differences"]:
-        aggregate_status += "; различия: " + ", ".join(
-            f"`{item}`" for item in report["aggregates"]["differences"]
-        )
+        aggregate_status += "; различия: " + ", ".join(f"`{item}`" for item in report["aggregates"]["differences"])
     lines.append(aggregate_status)
     lines.append("")
     lines.append("```json")

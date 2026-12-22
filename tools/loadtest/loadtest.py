@@ -298,9 +298,7 @@ class LoadRunner:
 
     async def _flow_files(self, client: httpx.AsyncClient, stats: ScenarioStats) -> None:
         with_files = [
-            candidate
-            for candidate in self.candidates
-            if candidate.get("file_id") and candidate.get("session")
+            candidate for candidate in self.candidates if candidate.get("file_id") and candidate.get("session")
         ]
         if not with_files:
             return
@@ -320,9 +318,7 @@ class LoadRunner:
         if not candidate:
             return
         token = str(candidate.get("session") or "")
-        await _call(
-            client, stats, "notifications", "GET", "/api/notifications", token=token, timeout=self.timeout
-        )
+        await _call(client, stats, "notifications", "GET", "/api/notifications", token=token, timeout=self.timeout)
         ok, _status, body = await _call(
             client,
             stats,
@@ -876,18 +872,18 @@ def cmd_clean(args: argparse.Namespace) -> int:
             if ids:
                 file_keys = [
                     str(key)
-                    for key in session.execute(
-                        select(Uploads.storageKey).where(Uploads.userId.in_(ids))
-                    ).scalars()
+                    for key in session.execute(select(Uploads.storageKey).where(Uploads.userId.in_(ids))).scalars()
                 ]
                 session.execute(delete(AuditLogs).where(AuditLogs.actorId.in_(ids)))
                 session.execute(delete(Sessions).where(Sessions.userId.in_(ids)))
                 session.execute(delete(UserRoles).where(UserRoles.userId.in_(ids)))
                 session.execute(delete(Users).where(Users.id.in_(ids)))
                 removed_users = len(ids)
-                slots = session.execute(
-                    select(InterviewSlots.id).where(InterviewSlots.createdById.in_(ids))
-                ).scalars().all()
+                slots = (
+                    session.execute(select(InterviewSlots.id).where(InterviewSlots.createdById.in_(ids)))
+                    .scalars()
+                    .all()
+                )
                 if slots:
                     session.execute(delete(InterviewSlots).where(InterviewSlots.id.in_(slots)))
                     removed_slots = len(slots)
@@ -905,9 +901,7 @@ def cmd_clean(args: argparse.Namespace) -> int:
         if path.is_file():
             path.unlink()
             removed_files += 1
-    print(
-        f"Убрано: пользователей {removed_users}, слотов {removed_slots}, файлов {removed_files}."
-    )
+    print(f"Убрано: пользователей {removed_users}, слотов {removed_slots}, файлов {removed_files}.")
     return 0
 
 

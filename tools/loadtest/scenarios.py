@@ -115,9 +115,7 @@ def evaluate_thresholds(
     p95_ms = float(summary.get("p95_ms", 0.0))
     rps = float(summary.get("rps", 0.0))
     if error_rate > max_error_rate:
-        violations.append(
-            {"metric": "error_rate", "actual": error_rate, "threshold": max_error_rate}
-        )
+        violations.append({"metric": "error_rate", "actual": error_rate, "threshold": max_error_rate})
     if p95_ms > max_p95_ms:
         violations.append({"metric": "p95_ms", "actual": p95_ms, "threshold": max_p95_ms})
     if min_rps > 0 and rps < min_rps:

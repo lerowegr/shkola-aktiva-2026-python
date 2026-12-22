@@ -338,9 +338,7 @@ def test_contract_compare_xlsx_cells_styles_and_no_pii() -> None:
     assert changed_style["ok"] is False
     assert any(item["kind"] == "cell_style" and item["field"] == "fill_color" for item in changed_style["diffs"])
 
-    changed_sheet = contract_compare.compare_xlsx_bytes(
-        _workbook_bytes(), _workbook_bytes(sheet_name="Другой")
-    )
+    changed_sheet = contract_compare.compare_xlsx_bytes(_workbook_bytes(), _workbook_bytes(sheet_name="Другой"))
     assert changed_sheet["ok"] is False
     assert any(item["kind"] == "sheet_names" for item in changed_sheet["diffs"])
 

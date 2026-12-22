@@ -135,10 +135,7 @@ def safe_storage_path(storage_key: str) -> str | None:
 def _table_exists(conn: Connection, schema: str, table: str) -> bool:
     return (
         conn.execute(
-            text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = :schema AND table_name = :table"
-            ),
+            text("SELECT 1 FROM information_schema.tables WHERE table_schema = :schema AND table_name = :table"),
             {"schema": schema, "table": table},
         ).first()
         is not None
@@ -172,10 +169,7 @@ def load_db_references(database_url: str, schema: str = "public") -> dict[str, A
             site_images: dict[str, int] = {}
             if _table_exists(conn, schema, "site_images"):
                 for storage_key, size in conn.execute(
-                    text(
-                        f'SELECT "storageKey", bytes FROM {prefix}{quote_ident("site_images")} '
-                        'ORDER BY "storageKey"'
-                    )
+                    text(f'SELECT "storageKey", bytes FROM {prefix}{quote_ident("site_images")} ORDER BY "storageKey"')
                 ).all():
                     site_images[str(storage_key)] = int(size)
             submission_uploads: list[str] = []
@@ -228,13 +222,9 @@ def validate_manifest(manifest: Mapping[str, Any], refs: Mapping[str, Any]) -> d
             variant_paths[variant] = rel
             if rel is not None:
                 expected[rel] = {"source": "site_images"}
-        present = {
-            variant: rel for variant, rel in variant_paths.items() if rel is not None and rel in files_by_path
-        }
+        present = {variant: rel for variant, rel in variant_paths.items() if rel is not None and rel in files_by_path}
         missing_variants = [
-            variant
-            for variant, rel in variant_paths.items()
-            if rel is None or rel not in present.values()
+            variant for variant, rel in variant_paths.items() if rel is None or rel not in present.values()
         ]
         actual_bytes = sum(int(files_by_path[rel]["size"]) for rel in present.values())
         site_report.append(
@@ -270,10 +260,7 @@ def validate_manifest(manifest: Mapping[str, Any], refs: Mapping[str, Any]) -> d
     ]
     unlinked_uploads = sorted(set(refs.get("uploads", {})) - set(refs.get("submission_uploads", [])))
     ok = (
-        not missing_files
-        and not size_mismatches
-        and not invalid_references
-        and all(item["ok"] for item in site_report)
+        not missing_files and not size_mismatches and not invalid_references and all(item["ok"] for item in site_report)
     )
     return {
         "ok": ok,
@@ -358,17 +345,12 @@ def load_external_links_from_db(database_url: str, schema: str = "public") -> di
     try:
         with engine.connect() as conn, conn.begin():
             if _table_exists(conn, schema, "answers"):
-                for (value,) in conn.execute(
-                    text(f'SELECT value::text FROM {quote_ident(schema)}."answers"')
-                ):
+                for (value,) in conn.execute(text(f'SELECT value::text FROM {quote_ident(schema)}."answers"')):
                     if isinstance(value, str):
                         texts.append(("answers", value))
             if _table_exists(conn, schema, "submissions"):
                 for (text_value,) in conn.execute(
-                    text(
-                        f'SELECT text FROM {quote_ident(schema)}."submissions" '
-                        "WHERE text IS NOT NULL"
-                    )
+                    text(f'SELECT text FROM {quote_ident(schema)}."submissions" WHERE text IS NOT NULL')
                 ):
                     if isinstance(text_value, str):
                         texts.append(("submissions", text_value))
@@ -598,9 +580,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             ]
         )
         for entry in manifest["files"]:
-            lines.append(
-                f"| `{entry['path']}` | {entry['size']} | `{entry['sha256']}` | {entry['kind']} |"
-            )
+            lines.append(f"| `{entry['path']}` | {entry['size']} | `{entry['sha256']}` | {entry['kind']} |")
         validation = section.get("database")
         if validation:
             lines.extend(
@@ -617,8 +597,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
                 lines.append(f"- нет файла: `{item['path']}` ({item['source']})")
             for item in validation["size_mismatches"]:
                 lines.append(
-                    f"- размер: `{item['path']}` ожидалось {item['expected_size']}, "
-                    f"фактически {item['actual_size']}"
+                    f"- размер: `{item['path']}` ожидалось {item['expected_size']}, фактически {item['actual_size']}"
                 )
             for item in validation["site_images"]:
                 if not item["ok"]:
@@ -628,9 +607,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
                         f"фактически {item['actual_bytes']}, нет вариантов: {missing}"
                     )
             for item in validation["unreferenced_files"]:
-                lines.append(
-                    f"- без ссылки из БД: `{item['path']}` ({item['size']} б, `{item['sha256']}`)"
-                )
+                lines.append(f"- без ссылки из БД: `{item['path']}` ({item['size']} б, `{item['sha256']}`)")
         external = section.get("external_links")
         if external:
             lines.extend(
@@ -671,9 +648,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             )
         external_cmp = comparison.get("external_links")
         if external_cmp:
-            lines.append(
-                f"Внешние ссылки: {'совпали' if external_cmp['ok'] else 'различаются'}"
-            )
+            lines.append(f"Внешние ссылки: {'совпали' if external_cmp['ok'] else 'различаются'}")
     lines.append("")
     return "\n".join(lines)
 
@@ -728,9 +703,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Ошибка: {type(exc).__name__}: {message}", file=sys.stderr)
         return 2
     rendered = (
-        render_markdown(report)
-        if args.format == "markdown"
-        else json.dumps(report, ensure_ascii=False, indent=2)
+        render_markdown(report) if args.format == "markdown" else json.dumps(report, ensure_ascii=False, indent=2)
     )
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
